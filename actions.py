@@ -1,8 +1,8 @@
-"""Azioni della scheda "Ottimizzazione": ogni azione legge il valore attuale (prima), applica la modifica,
-registra tutto nel diario e sa come tornare indietro (annullamento dal Diario).
+"""Actions of the "Optimization" tab: each action reads the current value (before), applies the change,
+records everything in the journal and knows how to go back (Undo from the Journal).
 
-Le azioni che toccano HKLM, servizi, schede di rete o firewall richiedono i permessi di amministratore:
-più azioni insieme passano da un'unica richiesta UAC.
+Actions that touch HKLM, services, network adapters or the firewall require administrator rights:
+several actions together go through a single UAC prompt.
 """
 import os
 
@@ -27,7 +27,7 @@ function RegGet($p, $n) { try { $v = (Get-ItemProperty -LiteralPath $p -Name $n 
 function RegSet($p, $n, $type, $v) { if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -Force | Out-Null }; New-ItemProperty -LiteralPath $p -Name $n -PropertyType $type -Value $v -Force | Out-Null }
 """
 
-# Codice PowerShell di ogni azione: riceve $P (parametri) e compila $r (before, after, msg)
+# PowerShell code of each action: receives $P (parameters) and fills in $r (before, after, msg)
 PS = {
     "power.plan": r"""
 $s = (powercfg /getactivescheme) -join ' '; if ($s -match '([0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})') { $r.before = $matches[1] }
@@ -72,7 +72,7 @@ $r.before = $b
 foreach ($i in @($P.items)) { SetHex (ApprKey $i) $i.name $i.hex }
 """,
     "svc.start": r"""
-$s = Get-CimInstance Win32_Service -Filter "Name='$($P.name)'"; if (-not $s) { throw "Servizio $($P.name) non trovato" }
+$s = Get-CimInstance Win32_Service -Filter "Name='$($P.name)'"; if (-not $s) { throw "Service $($P.name) not found" }
 $r.before = [ordered]@{ start = $(if ($s.StartMode -eq 'Auto') { if ($s.DelayedAutoStart) { 'delayed-auto' } else { 'auto' } } elseif ($s.StartMode -eq 'Manual') { 'demand' } else { 'disabled' }); state = "$($s.State)" }
 Native sc.exe @('config', $P.name, 'start=', $P.start)
 if ($P.start -in 'auto', 'delayed-auto' -and -not ($P.state -eq 'Stopped')) { Start-Service -Name $P.name -ErrorAction SilentlyContinue }
@@ -122,20 +122,20 @@ Enable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -All -NoRestart 
 """,
 }
 
-# Titolo per il diario e azione inversa
+# Journal title and inverse action
 TITLES = {
-    "power.plan": "Piano energetico Bilanciato + Prestazioni ottimali",
-    "power.settings": "Impostazioni di risparmio energetico",
-    "reg.set": "Impostazione di Windows",
-    "startup.toggle": "Programma all'avvio",
-    "startup.orphans": "Rimosse voci orfane dall'avvio",
-    "svc.start": "Avvio di un servizio",
-    "nic.power": "Risparmio energetico della scheda di rete disattivato",
-    "dns.doh": "DNS cifrato (DNS over HTTPS)",
-    "fw.on": "Firewall riattivato",
-    "defender.rt": "Protezione in tempo reale di Defender riattivata",
-    "smb1.off": "SMB1 disattivato",
-    "wsl.config": "Creato .wslconfig",
+    "power.plan": "Balanced power plan + Best performance",
+    "power.settings": "Power saving settings",
+    "reg.set": "Windows setting",
+    "startup.toggle": "Startup program",
+    "startup.orphans": "Removed orphaned startup entries",
+    "svc.start": "Service startup type",
+    "nic.power": "Network adapter power saving turned off",
+    "dns.doh": "Encrypted DNS (DNS over HTTPS)",
+    "fw.on": "Firewall turned back on",
+    "defender.rt": "Defender real-time protection turned back on",
+    "smb1.off": "SMB1 turned off",
+    "wsl.config": "Created .wslconfig",
 }
 
 
@@ -183,15 +183,15 @@ def describe(aid, params):
     if aid == "power.settings" and params.get("label"):
         return f"{t}: {params['label']}"
     if aid == "startup.toggle":
-        return f"{'Attivato' if params.get('enable') else 'Disattivato'} all'avvio: {params.get('name')}"
+        return f"{'Enabled' if params.get('enable') else 'Disabled'} at startup: {params.get('name')}"
     if aid == "svc.start":
-        return f"Servizio {params.get('name')}: avvio {params.get('start')}"
+        return f"Service {params.get('name')}: startup type {params.get('start')}"
     if aid == "nic.power":
         return f"{t}: {params.get('name')}"
     return t
 
 
-# ---------------------------------------------------------------- azioni in Python (senza PowerShell)
+# ---------------------------------------------------------------- actions in Python (no PowerShell)
 
 def _wslconfig(params):
     path = os.path.join(os.path.expanduser("~"), ".wslconfig")
@@ -203,7 +203,7 @@ def _wslconfig(params):
     content = f"[wsl2]\nmemory={mem}GB\nswap=4GB\n\n[experimental]\nautoMemoryReclaim=gradual\nsparseVhd=true\n"
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
-    return {"ok": True, "before": before, "after": content, "msg": "Vale dal prossimo avvio di WSL o Docker (oppure dopo «wsl --shutdown»)."}
+    return {"ok": True, "before": before, "after": content, "msg": "Takes effect the next time WSL or Docker starts (or after “wsl --shutdown”)."}
 
 
 def _wslrestore(params):
@@ -219,7 +219,7 @@ def _wslrestore(params):
 
 PY = {"wsl.config": _wslconfig, "wsl.restore": _wslrestore}
 
-# Programmi e indirizzi che il pulsante "Apri" può aprire (niente comandi arbitrari dalla pagina)
+# Programs and addresses the "Open" button can open (no arbitrary commands from the page)
 OPEN_PREFIXES = ("ms-settings:", "windowsdefender:", "https://")
 OPEN_EXACT = {"devmgmt.msc", "SystemPropertiesAdvanced.exe", "taskmgr.exe", "services.msc", "eventvwr.msc"}
 
@@ -231,27 +231,27 @@ def open_target(uri):
     return True
 
 
-# ---------------------------------------------------------------- esecuzione
+# ---------------------------------------------------------------- execution
 
 def _run_ps_batch(batch):
-    """batch: lista di (aid, params). Una sola esecuzione PowerShell (e al massimo una richiesta UAC)."""
+    """batch: list of (aid, params). A single PowerShell run (and at most one UAC prompt)."""
     admin = any(needs_admin(a, p) for a, p in batch)
     body = [_PRELUDE]
     for i, (aid, _) in enumerate(batch):
         body.append(f"$Results['a{i}'] = & {{ param($P) $r = [ordered]@{{ ok = $true; msg = '' }}; try {{ {PS[aid]} }} catch {{ $r.ok = $false; $r.msg = \"$_\" }}; $r }} $In.items[{i}]")
     res = runner.run("\n".join(body), {"items": [p for _, p in batch]}, admin=admin, timeout=1800)
-    return [res.get(f"a{i}") or {"ok": False, "msg": "nessun risultato"} for i in range(len(batch))]
+    return [res.get(f"a{i}") or {"ok": False, "msg": "no result"} for i in range(len(batch))]
 
 
 def run(items, record=True):
-    """items: [{"id": ..., "params": {...}}]. Restituisce una lista di esiti {id, ok, msg, journal}."""
+    """items: [{"id": ..., "params": {...}}]. Returns a list of outcomes {id, ok, msg, journal}."""
     known = [it for it in items if it.get("id") in PS or it.get("id") in PY]
     out = []
     ps_batch = [(it["id"], it.get("params") or {}) for it in known if it["id"] in PS]
     try:
         ps_res = _run_ps_batch(ps_batch) if ps_batch else []
     except runner.RunError as e:
-        msg = "Autorizzazione negata: servono i permessi di amministratore." if str(e) == "cancelled" else str(e)
+        msg = "Permission denied: administrator rights are required." if str(e) == "cancelled" else str(e)
         ps_res = [{"ok": False, "msg": msg} for _ in ps_batch]
     ps_iter = iter(ps_res)
     for it in known:
@@ -270,14 +270,14 @@ def run(items, record=True):
         out.append({"id": aid, "ok": bool(res.get("ok")), "msg": res.get("msg") or "", "journal": entry["id"] if entry else None})
     for it in items:
         if it not in known:
-            out.append({"id": it.get("id"), "ok": False, "msg": "Azione sconosciuta."})
+            out.append({"id": it.get("id"), "ok": False, "msg": "Unknown action."})
     return out
 
 
 def undo(entry_id):
     e = journal.get(entry_id)
     if not e or not e.get("undo") or e.get("undone"):
-        return {"ok": False, "msg": "Questa voce non si può annullare (o è già stata annullata)."}
+        return {"ok": False, "msg": "This entry cannot be undone (or has already been undone)."}
     spec = e["undo"]
     res = run([{"id": spec["action"], "params": spec["params"]}], record=False)[0]
     if res["ok"]:

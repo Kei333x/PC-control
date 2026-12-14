@@ -5,7 +5,7 @@ crash_reports/
 dist/
 data/
 
-# Report diagnostici e dump salvati fuori dalle cartelle previste
+# Diagnostic reports and dumps saved outside the expected folders
 Crash-Report-*/
 Crash-Report-*.zip
 REPORT.html
@@ -20,7 +20,7 @@ battery-report.html
 systeminfo.txt
 porte_*.csv
 
-# Segreti e ambiente di sviluppo
+# Secrets and development environment
 .env
 .env.*
 *.pem

@@ -1,10 +1,10 @@
-"""Crea dist\\CrashAnalyzer.bat: Crash Analyzer in un solo file, da copiare su qualsiasi PC Windows,
-e dist\\CrashAnalyzer-Quick-EN.bat: stesso codice, senza menu (analisi rapida, report in inglese).
+"""Build dist\\CrashAnalyzer.bat, the Crash Analyzer as a single file to copy to any Windows PC,
+and dist\\CrashAnalyzer-Quick-EN.bat: the same code without the menu (quick analysis, English report).
 
-Il .bat contiene in coda il codice di crash_analyzer.ps1; all'avvio chiede i permessi di amministratore,
-estrae lo script in %TEMP%, lo esegue e lo cancella. Non serve Python sul PC di destinazione.
+Each .bat carries the code of crash_analyzer.ps1 at its end; when started it asks for administrator rights,
+extracts the script to %TEMP%, runs it and deletes it. The target PC does not need Python.
 
-Uso:  python build_standalone.py
+Usage:  python build_standalone.py
 """
 import os
 import shutil
@@ -79,7 +79,7 @@ ENGLISH
      1 = quick analysis (2-5 minutes)
      2 = full analysis (15-40 minutes): additionally analyzes blue screens with WinDbg
          (offers to install it if missing), checks the disk and system files, and runs a
-         basic RAM test and disk test. Don't use the PC meanwhile.
+         basic RAM test and disk test. Do not use the PC in the meantime.
      L = switch language (italiano / English)
 4. At the end the report opens in your browser, and a folder opens showing
        Crash-Report-PCNAME-DATE.zip
@@ -95,6 +95,16 @@ The script does NOT change anything: it reads logs and events, chkdsk runs read-
 sfc only verifies. The only thing it may install (only if you answer Y) is WinDbg,
 Microsoft's free debugger.
 
+What it checks: unexpected shutdowns (Kernel-Power 41) classified as blue screen, sudden
+power-off with no error (typical of power supply problems or overheating), power button
+held down, crashes during sleep; blue screens with an explanation; dumps and WinDbg
+analysis; WHEA hardware errors decoded by device (e.g. the graphics card's PCIe port);
+graphics card PCIe link (lanes and generation); RAM running beyond the platform spec
+(XMP/EXPO); microcode of Intel 13th/14th gen CPUs; disk/controller, NTFS and graphics
+driver errors, CPU throttling; disk SMART data; third-party drivers (antivirus,
+anti-cheat, overclocking, RGB) and conflicts between RGB programs; Insider builds,
+pending restarts, laptop battery wear.
+
 Command line (optional): CrashAnalyzer.bat does not take arguments; to automate, run
 crash_analyzer.ps1 directly with -Mode quick|full -Lang it|en -Days N -OutDir path -Json.
 
@@ -108,7 +118,7 @@ def main():
     with open(os.path.join(HERE, "LICENSE"), encoding="utf-8") as f:
         notice = "PC-control - https://github.com/Kei333x/PC-control\n\n" + f.read().strip() + "\n\n"
     os.makedirs(DIST, exist_ok=True)
-    # Le variabili si impostano dopo l'elevazione: il processo elevato non eredita l'ambiente di quello che lo avvia.
+    # The variables are set after elevation: the elevated process does not inherit the environment of the one that starts it.
     variants = [
         ("CrashAnalyzer.bat", "Crash Analyzer", ""),
         ("CrashAnalyzer-Quick-EN.bat", "Crash Analyzer - quick report (English)",
@@ -117,14 +127,14 @@ def main():
     for name, title, preset in variants:
         out = os.path.join(DIST, name)
         header = HEADER.replace("::TITLE::", title).replace("::PRESET::\n", preset)
-        # Senza BOM: cmd.exe non riconoscerebbe "@echo off" sulla prima riga. Il testo dopo "exit /b" non viene mai letto da cmd,
-        # quindi la licenza sta lì: accompagna il file anche quando viene copiato da solo.
+        # No BOM: cmd.exe would not recognize "@echo off" on the first line. cmd never reads the text after "exit /b",
+        # so the license goes there: it travels with the file even when the file is copied on its own.
         with open(out, "w", encoding="utf-8", newline="\r\n") as f:
             f.write(header + notice + MARK + "\n" + ps)
-        print(f"Creato {out} ({os.path.getsize(out) // 1024} KB)")
+        print(f"Created {out} ({os.path.getsize(out) // 1024} KB)")
     with open(os.path.join(DIST, "README.txt"), "w", encoding="utf-8-sig", newline="\r\n") as f:
         f.write(README)
-    print("Creato dist\\README.txt")
+    print("Created dist\\README.txt")
 
 
 if __name__ == "__main__":

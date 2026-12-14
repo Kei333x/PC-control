@@ -1,18 +1,18 @@
 ﻿# ============================================================================
-#  Crash Analyzer - analisi di crash e spegnimenti improvvisi di Windows
 #  Crash Analyzer - Windows crash / sudden shutdown analysis
+#  (bilingual: report and menu in English or Italian, see -Lang)
 #
-#  Raccoglie eventi, dump, hardware, SMART dei dischi, driver, collegamento PCIe
-#  delle schede video; esegue test facoltativi e scrive un report HTML + TXT +
-#  JSON + ZIP. Non modifica il sistema (chkdsk in sola lettura, sfc /verifyonly).
-#  L'unica installazione possibile è WinDbg, solo se richiesta.
+#  Collects events, dumps, hardware details, disk SMART data, drivers and the
+#  graphics card PCIe link; runs optional tests and writes an HTML + TXT +
+#  JSON + ZIP report. Does not change the system (read-only chkdsk, sfc /verifyonly).
+#  The only possible installation is WinDbg, and only when requested.
 #
-#  Uso:  powershell -ExecutionPolicy Bypass -File crash_analyzer.ps1
-#          [-Mode quick|full] [-Days 90] [-Lang it|en] [-OutDir cartella]
-#          [-Json] [-StatusFile file] [-WinDbg ask|install|skip] [-NoOpen] [-NoZip]
-#  Senza -Mode mostra un menu interattivo (con scelta della lingua).
-#  Richiede i permessi di amministratore per leggere dump e alcuni log.
-#  Compatibile con Windows PowerShell 5.1 e PowerShell 7.
+#  Usage:  powershell -ExecutionPolicy Bypass -File crash_analyzer.ps1
+#            [-Mode quick|full] [-Days 90] [-Lang it|en] [-OutDir folder]
+#            [-Json] [-StatusFile file] [-WinDbg ask|install|skip] [-NoOpen] [-NoZip]
+#  Without -Mode it shows an interactive menu (including the language choice).
+#  Requires administrator rights to read dumps and some logs.
+#  Compatible with Windows PowerShell 5.1 and PowerShell 7.
 # ============================================================================
 param(
   [ValidateSet('', 'quick', 'full')][string]$Mode = '',
@@ -30,13 +30,13 @@ $ScriptVersion = '2.0.0'
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
-# Un PSModulePath ereditato da PowerShell 7 impedisce a Windows PowerShell 5.1 di caricare i suoi moduli (Storage, PnpDevice...)
+# A PSModulePath inherited from PowerShell 7 prevents Windows PowerShell 5.1 from loading its own modules (Storage, PnpDevice...)
 if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) {
   $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -and $_ -notmatch '\\PowerShell\\7|\\Documents\\PowerShell\\' }) -join ';'
 }
 try { [Threading.Thread]::CurrentThread.CurrentCulture = 'en-US' } catch {}
 
-# ---------------------------------------------------------------- parametri (anche da variabili d'ambiente)
+# ---------------------------------------------------------------- parameters (also from environment variables)
 if (-not $Mode -and $env:CRASH_MODE) { $Mode = @{ '1' = 'quick'; '2' = 'full'; 'quick' = 'quick'; 'full' = 'full' }["$env:CRASH_MODE".ToLower()] }
 if (-not $Days) { $Days = if ($env:CRASH_DAYS) { [int]$env:CRASH_DAYS } else { 90 } }
 if (-not $Lang -and $env:CRASH_LANG -in 'it', 'en') { $Lang = $env:CRASH_LANG }
@@ -58,7 +58,7 @@ function Set-Status($state, $text, $extra = @{}) {
   try { [IO.File]::WriteAllText($StatusFile, ($o | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false)) } catch {}
 }
 
-# ---------------------------------------------------------------- menu interattivo
+# ---------------------------------------------------------------- interactive menu
 if ($Interactive) {
   try { $Host.UI.RawUI.WindowTitle = 'Crash Analyzer' } catch {}
   while (-not $Mode) {
@@ -109,7 +109,7 @@ function Enc($s) { [Net.WebUtility]::HtmlEncode([string]$s) }
 function GUrl($q) { 'https://www.google.com/search?q=' + [Uri]::EscapeDataString(([string]$q).Trim()) }
 function Iso($d) { if ($d -is [datetime]) { $d.ToString('s') } else { $d } }
 
-# Risultati: Link = chiave di categoria eventi (es. 'ntfs') o id di sezione (es. 'sec-disks'); Query = ricerca Google
+# Findings: Link = event category key (e.g. 'ntfs') or section id (e.g. 'sec-disks'); Query = Google search
 $Findings = New-Object System.Collections.ArrayList
 function Add-Finding($sev, $title, $detail, $action, $link = '', $query = '') {
   [void]$Findings.Add([pscustomobject]@{ Sev = $sev; Title = $title; Detail = $detail; Action = $action; Link = $link; Query = $query })
@@ -121,7 +121,7 @@ Write-Host ''
 Write-Host ((L '  Mode: {0} - last {1} days - report folder: {2}' '  Modalità: {0} - ultimi {1} giorni - cartella del report: {2}') -f $(if ($Full) { L 'full' 'completa' } else { L 'quick' 'rapida' }), $Days, $OutDir)
 
 try {
-# ---------------------------------------------------------------- utilità
+# ---------------------------------------------------------------- helpers
 function Get-Events([hashtable]$f, [int]$max = 5000) {
   try { @(Get-WinEvent -FilterHashtable $f -MaxEvents $max -ErrorAction Stop) } catch { @() }
 }
@@ -138,7 +138,7 @@ function Msg1($e) {
 function ToInt64($s) { try { if ("$s" -match '^0x') { [Convert]::ToInt64("$s", 16) } else { [int64]$s } } catch { 0 } }
 function Clean-Lines($lines) { $lines | ForEach-Object { ($_ -replace "`0", '' -split "`r")[-1] } | Where-Object { $_.Trim() -and $_ -notmatch '\d+(\.\d+)?\s*%' } }
 
-# Codici di schermata blu più comuni: nome, categoria, spiegazione (en, it)
+# Most common blue screen codes: name, category, explanation (en, it)
 $BugDb = @{
   0x0A  = @('IRQL_NOT_LESS_OR_EQUAL', 'driver', 'A driver accessed invalid memory (faulty driver or unstable RAM).', 'Un driver ha avuto accesso a memoria non valida (driver difettoso o RAM instabile).')
   0x19  = @('BAD_POOL_HEADER', 'driver', 'Kernel memory corrupted, usually by a driver; sometimes RAM.', 'Memoria del kernel danneggiata, di solito da un driver; a volte dalla RAM.')
@@ -201,7 +201,7 @@ function Bug-Query([int64]$code, [uint64]$p1) {
   $q
 }
 
-# ---------------------------------------------------------------- 1. sistema
+# ---------------------------------------------------------------- 1. system
 Step (L 'System and hardware information' 'Informazioni su sistema e hardware')
 $cs = Get-CimInstance Win32_ComputerSystem
 $os = Get-CimInstance Win32_OperatingSystem
@@ -216,7 +216,7 @@ $isLaptop = [bool](Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
 $uptime = (Get-Date) - $os.LastBootUpTime
 $ubr = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).UBR
 
-# Revisione del microcode della CPU (Intel e AMD la espongono nel Registro)
+# CPU microcode revision (Intel and AMD expose it in the registry)
 $Microcode = $null
 try {
   $raw = (Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -ErrorAction Stop).'Update Revision'
@@ -257,26 +257,26 @@ if ($bios.ReleaseDate -and $bios.ReleaseDate -lt (Get-Date).AddYears(-3) -and -n
   Add-Finding 'INFO' (L 'Old BIOS' 'BIOS datato') "$(L 'BIOS dated' 'BIOS del') $($bios.ReleaseDate.ToString('yyyy-MM-dd'))." (L 'Consider updating the BIOS from the motherboard/PC manufacturer''s website (often fixes CPU and RAM instability).' "Valuta l'aggiornamento del BIOS dal sito del produttore della scheda madre o del PC (spesso risolve instabilità di CPU e RAM).") 'sec-system' "$($bb.Manufacturer) $($bb.Product) $($cs.Model) BIOS update"
 }
 
-# Build Insider (anteprima)
+# Insider (preview) build
 $insider = $null
 try { $sh = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\WindowsSelfHost\Applicability' -ErrorAction Stop; if ($sh.BranchName -or $sh.EnablePreviewBuilds -eq 1) { $insider = "$($sh.BranchName)" } } catch {}
 if ($null -ne $insider) {
   Add-Finding 'INFO' (L 'Windows Insider preview build' 'Build di anteprima di Windows Insider') "$(L 'Channel' 'Canale'): $(if ($insider) { $insider } else { '?' }); build $($os.BuildNumber).$ubr." (L 'Preview builds can contain bugs and debug code that cause instability: if the problems started after an update, consider going back to a stable (GA) release.' "Le build di anteprima possono contenere bug e codice di debug che causano instabilità: se i problemi sono iniziati dopo un aggiornamento, valuta il ritorno a una versione stabile (GA).") 'sec-system' "Windows Insider build $($os.BuildNumber) crash"
 }
 
-# Riavvio in sospeso
+# Pending restart
 $pendingReboot = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
 if ($pendingReboot) {
   Add-Finding 'INFO' (L 'A restart is pending' 'Un riavvio è in sospeso') (L 'Windows Update or a component installation is waiting for a restart.' "Windows Update o l'installazione di un componente sta aspettando un riavvio.") (L 'Restart the PC before drawing conclusions: half-installed drivers and updates can cause instability.' 'Riavvia il PC prima di trarre conclusioni: driver e aggiornamenti installati a metà possono causare instabilità.') 'sec-system' 'Windows pending restart RebootPending'
 }
 
-# Temperature ACPI (spesso non disponibili)
+# ACPI temperatures (often not available)
 $Temps = @()
 try {
   $Temps = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | ForEach-Object { [pscustomobject]@{ (L 'Zone' 'Zona') = $_.InstanceName; 'C' = [math]::Round($_.CurrentTemperature / 10 - 273.15, 1) } })
 } catch {}
 
-# Batteria dei portatili: usura
+# Laptop battery wear
 $BatteryWear = $null
 if ($isLaptop) {
   try {
@@ -292,10 +292,10 @@ if ($isLaptop) {
   } catch {}
 }
 
-# ---------------------------------------------------------------- 2. piattaforma: RAM, CPU, PCIe delle schede video
+# ---------------------------------------------------------------- 2. platform: RAM, CPU, graphics card PCIe
 Step (L 'Platform checks: RAM speed, CPU microcode, graphics card PCIe link' 'Controlli di piattaforma: velocità RAM, microcode CPU, collegamento PCIe della scheda video')
 
-# Specifica ufficiale della RAM per la piattaforma (MT/s). Oltre questo valore la RAM è in overclock (XMP/EXPO).
+# Official RAM spec for the platform (MT/s). Above this value the RAM is overclocked (XMP/EXPO).
 function Get-RamSpec($name) {
   if ($name -match 'Core\(TM\) Ultra \d+ 2\d\d') { return @{ DDR4 = 3200; DDR5 = 6400; Platform = 'Intel Core Ultra 200' } }
   if ($name -match 'i[3579]-1[34]\d{3}') { return @{ DDR4 = 3200; DDR5 = 5600; Platform = 'Intel 13/14 gen' } }
@@ -314,7 +314,7 @@ foreach ($m in $ram) {
 }
 if ($RamOver) { Info ((L 'RAM: {0} at {1} MT/s, official platform spec {2} MT/s (XMP/EXPO profile active)' 'RAM: {0} a {1} MT/s, specifica ufficiale della piattaforma {2} MT/s (profilo XMP/EXPO attivo)') -f $RamOver.Type, $RamOver.Speed, $RamOver.Spec) }
 
-# Intel 13a/14a generazione desktop: problema di instabilità "Vmin Shift", corretto con il microcode 0x12B e successivi
+# Intel 13th/14th gen desktop: "Vmin Shift" instability issue, fixed by microcode 0x12B and later
 $IntelVmin = ($cpuName -match 'Intel' -and $cpuName -match 'i[579]-1[34][4-9]\d{2}(K|KF|KS|F|T)?\b' -and $cpuName -notmatch 'i[3579]-1[34]\d{3}(H|HX|U|P)\b')
 if ($IntelVmin) {
   if ($null -eq $Microcode) {
@@ -326,7 +326,7 @@ if ($IntelVmin) {
   }
 }
 
-# Collegamento PCIe delle schede video (qualsiasi produttore, dalle proprietà dei dispositivi)
+# Graphics card PCIe link (any vendor, from the device properties)
 function PnpProp($id, $keys) { $h = @{}; try { Get-PnpDeviceProperty -InstanceId $id -KeyName $keys -ErrorAction Stop | ForEach-Object { $h[$_.KeyName] = $_.Data } } catch {}; $h }
 $GpuLinks = @()
 $nvsmi = (Get-Command nvidia-smi -ErrorAction SilentlyContinue).Source
@@ -344,7 +344,7 @@ try {
     $p = PnpProp $d.InstanceId @('DEVPKEY_PciDevice_CurrentLinkSpeed', 'DEVPKEY_PciDevice_MaxLinkSpeed', 'DEVPKEY_PciDevice_CurrentLinkWidth', 'DEVPKEY_PciDevice_MaxLinkWidth', 'DEVPKEY_Device_Parent')
     $cur = [int]$p['DEVPKEY_PciDevice_CurrentLinkSpeed']; $max = [int]$p['DEVPKEY_PciDevice_MaxLinkSpeed']
     $w = [int]$p['DEVPKEY_PciDevice_CurrentLinkWidth']; $wmax = [int]$p['DEVPKEY_PciDevice_MaxLinkWidth']
-    if (-not $cur -and -not $w) { continue }   # grafica integrata: nessun collegamento PCIe esterno
+    if (-not $cur -and -not $w) { continue }   # integrated graphics: no external PCIe link
     $portName = ''
     if ($p['DEVPKEY_Device_Parent']) { try { $portName = (Get-PnpDevice -InstanceId $p['DEVPKEY_Device_Parent'] -ErrorAction Stop).FriendlyName } catch {} }
     $nv = $nvData[$d.FriendlyName]
@@ -364,7 +364,7 @@ try {
     if ($nv -and [int]$nv.Max -gt 0 -and [int]$nv.Max -lt [math]::Min([int]$nv.GpuMax, [int]$nv.HostMax)) {
       Add-Finding 'INFO' ((L '{0}: PCIe limited to Gen{1} although Gen{2} is possible' '{0}: PCIe limitato a Gen{1} anche se è possibile Gen{2}') -f $d.FriendlyName, $nv.Max, [math]::Min([int]$nv.GpuMax, [int]$nv.HostMax)) (L 'The PCIe generation was probably set manually in the BIOS.' 'La generazione PCIe è stata probabilmente impostata a mano nel BIOS.') (L 'If it was set as a stability test (WHEA/PCIe errors), leave it. Otherwise set the slot to Auto: the performance loss is small but there is no reason to keep it.' "Se è stato impostato come test di stabilità (errori WHEA/PCIe), lascialo così. Altrimenti imposta lo slot su Auto: la perdita di prestazioni è piccola, ma non c'è motivo di tenerlo.") 'sec-platform' 'PCIe slot generation BIOS Auto Gen3 Gen4'
     }
-    # Driver video molto vecchio
+    # Very old graphics driver
     $vc = $gpu | Where-Object { $_.Name -eq $d.FriendlyName } | Select-Object -First 1
     if ($vc -and $vc.DriverDate -and $vc.DriverDate -lt (Get-Date).AddYears(-1)) {
       Add-Finding 'INFO' ((L 'Old graphics driver: {0}' 'Driver video datato: {0}') -f $d.FriendlyName) "Driver $($vc.DriverVersion) $(L 'dated' 'del') $($vc.DriverDate.ToString('yyyy-MM-dd'))." (L 'Install a recent driver from the GPU manufacturer''s website, especially if there are graphics-related crashes.' 'Installa un driver recente dal sito del produttore della GPU, soprattutto se ci sono crash legati alla grafica.') 'sec-platform' "$($d.FriendlyName) latest driver"
@@ -372,7 +372,7 @@ try {
   }
 } catch { Warn "PCIe: $_" }
 
-# ---------------------------------------------------------------- 3. dischi
+# ---------------------------------------------------------------- 3. disks
 Step (L 'Disk health (SMART / reliability counters)' 'Salute dei dischi (SMART / contatori di affidabilità)')
 $DiskRows = @()
 try {
@@ -402,7 +402,7 @@ $VolRows = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveL
 $sysFree = (Get-Volume -DriveLetter $env:SystemDrive[0] -ErrorAction SilentlyContinue).SizeRemaining / 1GB
 if ($sysFree -and $sysFree -lt 10) { Add-Finding 'MEDIUM' "$(L 'Low free space on' 'Poco spazio libero su') $env:SystemDrive" ((L 'Only {0:N1} GB free.' 'Solo {0:N1} GB liberi.') -f $sysFree) (L 'Free up space: with too little space Windows cannot grow the page file or write crash dumps.' 'Libera spazio: con troppo poco spazio Windows non può ingrandire il file di paging né scrivere i dump dei crash.') 'sec-disks' 'Windows low disk space crash dump page file' }
 
-# ---------------------------------------------------------------- 4. dump / alimentazione
+# ---------------------------------------------------------------- 4. dumps / power
 Step (L 'Crash dump, page file and power configuration' 'Configurazione di dump, file di paging e alimentazione')
 $cc = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -ErrorAction SilentlyContinue
 $dumpType = @{ 0 = (L 'none' 'nessuno'); 1 = (L 'complete' 'completo'); 2 = 'kernel'; 3 = (L 'small (minidump)' 'piccolo (minidump)'); 7 = (L 'automatic' 'automatico') }[[int]$cc.CrashDumpEnabled]
@@ -423,7 +423,7 @@ if ([int]$cc.CrashDumpEnabled -eq 0) { Add-Finding 'MEDIUM' (L 'Crash dump creat
 if (-not $pf) { Add-Finding 'MEDIUM' (L 'No page file' 'Nessun file di paging') (L 'Without a page file Windows usually cannot save blue screen dumps.' 'Senza file di paging Windows di solito non riesce a salvare i dump delle schermate blu.') (L 'Re-enable a "System managed" page file on drive C:.' 'Riattiva un file di paging "Gestito dal sistema" sull''unità C:.') 'sec-system' 'no page file crash dump not created' }
 if ($isLaptop) { try { powercfg /batteryreport /output (Join-Path $RawDir 'battery-report.html') | Out-Null; Info (L 'Battery report saved.' 'Report della batteria salvato.') } catch {} }
 
-# ---------------------------------------------------------------- 5. eventi
+# ---------------------------------------------------------------- 5. events
 Step ((L 'Reading event logs for the last {0} days' 'Lettura dei registri eventi degli ultimi {0} giorni') -f $Days)
 $sysErr  = Get-Events @{ LogName = 'System'; Level = 1, 2, 3; StartTime = $since } 8000
 $sysLife = Get-Events @{ LogName = 'System'; Id = 41, 42, 1074, 6005, 6006, 6008, 1001; StartTime = $since } 3000
@@ -437,7 +437,7 @@ $bug1001 = @($sysLife | Where-Object { $_.Id -eq 1001 -and $_.ProviderName -matc
 $ev1074 = @($sysLife | Where-Object { $_.Id -eq 1074 })
 $sleep42 = @($sysLife | Where-Object { $_.Id -eq 42 -and $_.ProviderName -eq 'Microsoft-Windows-Kernel-Power' })
 
-# Schermate blu dall'evento 1001
+# Blue screens from event 1001
 $BsodRows = foreach ($e in $bug1001) {
   $m = Msg1 $e
   $code = 0; $p = @(0, 0, 0, 0)
@@ -449,7 +449,7 @@ $BsodRows = foreach ($e in $bug1001) {
 }
 $BsodRows = @($BsodRows | Sort-Object When -Descending)
 
-# Interpretazione degli eventi Kernel-Power 41
+# Interpreting Kernel-Power 41 events
 $Kp41Rows = foreach ($e in $kp41) {
   $d = EvData $e
   $code = ToInt64 $d.BugcheckCode
@@ -492,7 +492,7 @@ foreach ($g in $byCat) {
   Add-Finding $(if ($g.Count -ge 2) { 'HIGH' } else { 'MEDIUM' }) ((L '{0} blue screen(s) of type: {1}' '{0} schermate blu di tipo: {1}') -f $g.Count, $CatName[$g.Name]) "$codes. $(($g.Group[0]).Explanation)" $CatAction[$g.Name] 'bsod' ($g.Group[0]).Query
 }
 
-# Altri eventi di sistema rilevanti
+# Other relevant system events
 $rules = @(
   @{ K = 'whea';     F = { $_.ProviderName -eq 'Microsoft-Windows-WHEA-Logger' } }
   @{ K = 'disk';     F = { $_.ProviderName -match '^(disk|stornvme|storahci|nvme|iaStor\w*|iaVROC|amdsata|amd_sata|secnvme|vioscsi|viostor|LSI_\w+|partmgr|atapi|uaspstor|USBSTOR)$' -and $_.Id -in 7, 11, 15, 51, 52, 129, 153, 154, 157 } }
@@ -512,7 +512,7 @@ $EvStats = @($EvStats)
 function St($k) { $EvStats | Where-Object Key -eq $k }
 function FirstQ($k) { $e = (St $k).Events | Select-Object -First 1; if ($e) { "$($e.ProviderName) event ID $($e.Id)" } }
 
-# WHEA: decodifica per dispositivo (porte PCIe con il dispositivo collegato) e per tipo di errore
+# WHEA: decoded by device (PCIe ports with the device attached to them) and by error type
 $PcieBits = [ordered]@{
   0x1    = @('Receiver error (signal quality on the physical link)', 'Errore del ricevitore (qualità del segnale sul collegamento fisico)')
   0x40   = @('Bad TLP (corrupted data packet)', 'TLP errato (pacchetto di dati danneggiato)')
@@ -572,7 +572,7 @@ if ($wheaEv.Count) {
   }
 }
 
-# Disco: blocchi danneggiati e guasti previsti sono gravi; reset o ritentativi isolati no
+# Disk: bad blocks and predicted failures are serious; isolated resets or retries are not
 $s = St 'disk'
 if ($s.Count) {
   $bad = @($s.Events | Where-Object { $_.Id -in 7, 52 }).Count
@@ -584,8 +584,8 @@ if ($s.Count) {
 }
 $s = St 'ntfs'; if ($s.Count) { Add-Finding 'MEDIUM' ((L '{0} NTFS corruption events' '{0} eventi di danneggiamento NTFS') -f $s.Count) "$(L 'The file system found damaged structures (a consequence of hard power-offs, or of a disk/RAM corrupting data). Example' 'Il file system ha trovato strutture danneggiate (conseguenza di spegnimenti bruschi, oppure di disco/RAM che danneggiano i dati). Esempio'): $($s.Example)" (L 'Run "chkdsk C: /f" (requires a restart); if corruption keeps coming back without hard power-offs, suspect the disk or RAM.' 'Esegui "chkdsk C: /f" (richiede un riavvio); se il danneggiamento si ripresenta senza spegnimenti bruschi, sospetta il disco o la RAM.') 'ntfs' (FirstQ 'ntfs') }
 $s = St 'gpu'; if ($s.Count) { Add-Finding 'MEDIUM' ((L '{0} graphics driver problems' '{0} problemi del driver video') -f $s.Count) "$(L 'Example' 'Esempio'): $($s.Example)" $CatAction.gpu 'gpu' (FirstQ 'gpu') }
-# Calore / limitazioni della CPU. L'evento 37 viene scritto una volta per ogni thread della CPU:
-# lo si raggruppa in episodi (eventi a meno di 2 minuti l'uno dall'altro) e si guarda il tipo di limitazione.
+# Heat / CPU throttling. Event 37 is written once per CPU thread:
+# group it into episodes (events less than 2 minutes apart) and look at the type of limit.
 $ThermalEpisodes = @()
 $s = St 'thermal'
 if ($s.Count) {
@@ -615,21 +615,21 @@ if ($s.Count) {
 $s = St 'dumpfail'; if ($s.Count) { Add-Finding 'INFO' (L 'Windows failed to save some crash dumps' 'Windows non è riuscito a salvare alcuni dump') "$(L 'Example' 'Esempio'): $($s.Example)" (L 'Keep a page file on C: and enough free space.' 'Mantieni un file di paging su C: e abbastanza spazio libero.') 'dumpfail' (FirstQ 'dumpfail') }
 $s = St 'memory'; if ($s.Count) { Add-Finding 'MEDIUM' (L 'Memory exhausted' 'Memoria esaurita') "$(L 'Example' 'Esempio'): $($s.Example)" (L 'Close memory-hungry programs or increase the page file.' 'Chiudi i programmi che usano molta memoria o aumenta il file di paging.') 'memory' 'Resource-Exhaustion-Detector 2004 low virtual memory' }
 
-# RAM sopra specifica: più grave se ci sono già sintomi compatibili
+# RAM above spec: more serious if there are already matching symptoms
 if ($RamOver) {
   $ramBsod = @($BsodRows | Where-Object { $_.Category -in 'ram', 'hw' }).Count
   $sym = $ramBsod + @($WheaRows | Where-Object { $_.((L 'Source' 'Origine')) -ne 'PCI Express' }).Count
   Add-Finding $(if ($sym) { 'MEDIUM' } else { 'INFO' }) ((L 'RAM overclocked: {0} at {1} MT/s (official spec {2})' 'RAM in overclock: {0} a {1} MT/s (specifica ufficiale {2})') -f $RamOver.Type, $RamOver.Speed, $RamOver.Spec) ((L 'An XMP/EXPO profile runs the memory beyond what the {0} platform guarantees. It is usually stable, but it is the first suspect for memory errors.{1}' 'Un profilo XMP/EXPO fa lavorare la memoria oltre quanto la piattaforma {0} garantisce. Di solito è stabile, ma è il primo sospettato per gli errori di memoria.{1}') -f $(if ($spec.Platform) { $spec.Platform } else { 'CPU' }), $(if ($sym) { L ' There are memory/hardware related crashes in this report.' ' In questo report ci sono crash legati a memoria o hardware.' } else { '' })) (L 'If you have memory-related blue screens or WHEA errors, disable XMP/EXPO in the BIOS as a test and see whether they stop.' 'Se hai schermate blu legate alla memoria o errori WHEA, disattiva XMP/EXPO nel BIOS come prova e verifica se spariscono.') 'sec-system' "$($RamOver.Type) $($RamOver.Speed) XMP instability $cpuName"
 }
 
-# Riavvii pianificati (non sono crash)
+# Planned restarts (not crashes)
 $Plan = foreach ($e in $ev1074) { $d = $e.Properties; [pscustomobject]@{ When = $e.TimeCreated; Process = "$($d[0].Value)"; Exe = [IO.Path]::GetFileName(([string]$d[0].Value -replace '\s*\([^)]*\)\s*$', '')); Reason = "$($d[2].Value)"; Type = "$($d[4].Value)"; User = "$($d[6].Value)" } }
 $Plan = @($Plan)
 $updPlan = @($Plan | Where-Object { $_.Process -match 'TrustedInstaller|MoUsoCoreWorker|usoclient|wuauclt|svchost' })
 if ($updPlan.Count) { Add-Finding 'INFO' ((L '{0} restarts planned by Windows Update/system' '{0} riavvii pianificati da Windows Update o dal sistema') -f $updPlan.Count) (L 'These are NOT crashes: Windows restarted to install updates.' 'NON sono crash: Windows si è riavviato per installare aggiornamenti.') (L 'Set "Active hours" in Windows Update if restarts happen while you are using the PC.' 'Imposta l''"Orario di attività" in Windows Update se i riavvii avvengono mentre usi il PC.') 'planned' 'Windows Update restarts automatically active hours' }
 
-# LiveKernelEvent (blocchi hardware/driver senza BSOD) da Windows Error Reporting.
-# WER reinvia molte volte i report in coda: tiene solo la prima occorrenza di ogni firma.
+# LiveKernelEvent (hardware/driver hangs without a BSOD) from Windows Error Reporting.
+# WER resends queued reports many times: keep only the first occurrence of each signature.
 $seenSig = @{}
 $Live = foreach ($e in ($appWer | Sort-Object TimeCreated)) {
   $p = $e.Properties
@@ -644,7 +644,7 @@ $Live = @($Live | Sort-Object When -Descending)
 $liveGpu = @($Live | Where-Object { $_.Code -match '^(141|117|1a8|1b8|113|116)$' })
 if ($liveGpu.Count) { Add-Finding 'MEDIUM' ((L '{0} recovered graphics card hangs (LiveKernelEvent)' '{0} blocchi della scheda video recuperati (LiveKernelEvent)') -f $liveGpu.Count) "$(L 'Codes' 'Codici'): $((($liveGpu | Group-Object Code) | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')." $CatAction.gpu 'gpu' "LiveKernelEvent $(($liveGpu | Select-Object -First 1).Code)" }
 
-# ---------------------------------------------------------------- lista unica degli eventi (dal più recente)
+# ---------------------------------------------------------------- single event list (newest first)
 $Cats = [ordered]@{
   crash    = @((L 'Unexpected shutdowns' 'Spegnimenti imprevisti'), '#c62828')
   bsod     = @((L 'Blue screens' 'Schermate blu'), '#ad1457')
@@ -677,7 +677,7 @@ foreach ($ep in $ThermalEpisodes) {
   Add-Ev $ep.Start 'thermal' $(if ($isHot) { 'high' } else { 'low' }) $(if ($isHot) { L 'CPU thermal throttling' 'Rallentamento termico della CPU' } else { (L 'CPU speed limited by the firmware ({0} s, {1} threads)' 'Velocità della CPU limitata dal firmware ({0} s, {1} thread)') -f $ep.Duration, $ep.Threads }) $ep.Example 'Kernel-Processor-Power event 37 speed limited by system firmware'
 }
 foreach ($s in $EvStats) {
-  if ($s.Key -eq 'thermal') { continue }   # già aggiunti come episodi
+  if ($s.Key -eq 'thermal') { continue }   # already added as episodes
   $sev = if ($s.Key -in 'whea', 'disk') { 'high' } elseif ($s.Key -in 'ntfs', 'gpu', 'memory') { 'med' } else { 'low' }
   foreach ($e in $s.Events) { Add-Ev $e.TimeCreated $s.Key $(if (($s.Key -eq 'whea' -and $e.Level -eq 3) -or ($s.Key -eq 'disk' -and $e.Id -notin 7, 11, 51, 52)) { 'med' } else { $sev }) "$($e.ProviderName) - $(L 'event' 'evento') $($e.Id)" (Msg1 $e) "$($e.ProviderName) event ID $($e.Id)" }
 }
@@ -695,13 +695,13 @@ foreach ($p in $Plan) { Add-Ev $p.When 'planned' 'low' "$(L 'Planned' 'Pianifica
 $Ev = @($Ev | Sort-Object When -Descending)
 $CatCount = @{}; foreach ($k in $Cats.Keys) { $CatCount[$k] = @($Ev | Where-Object Cat -eq $k).Count }
 
-# Errori di sistema più frequenti
+# Most frequent system errors
 $TopSys = @($sysErr | Where-Object { $_.Level -le 2 } | Group-Object ProviderName, Id | Sort-Object Count -Descending | Select-Object -First 15 | ForEach-Object {
   $o = [ordered]@{}; $o[(L 'Count' 'Quanti')] = $_.Count; $o[(L 'Source' 'Origine')] = $_.Group[0].ProviderName; $o['ID'] = $_.Group[0].Id
   $o[(L 'Latest' 'Ultimo')] = $_.Group[0].TimeCreated; $o[(L 'Message' 'Messaggio')] = (Msg1 $_.Group[0]); $o['Search'] = "$($_.Group[0].ProviderName) event ID $($_.Group[0].Id)"
   [pscustomobject]$o })
 
-# Esportazione dei dati grezzi
+# Raw data export
 try {
   $sysErr + $sysLife | Sort-Object TimeCreated -Descending | Select-Object TimeCreated, Id, ProviderName, LevelDisplayName, @{ n = 'Message'; e = { Msg1 $_ } } |
     Export-Csv (Join-Path $RawDir 'system-events.csv') -NoTypeInformation -Encoding UTF8
@@ -710,7 +710,7 @@ try {
   wevtutil epl System (Join-Path $RawDir 'System.evtx') "/q:*[System[TimeCreated[timediff(@SystemTime) <= $([int64]$Days * 86400000)]]]" 2>$null
 } catch { Warn "$(L 'Event export' 'Esportazione eventi'): $_" }
 
-# ---------------------------------------------------------------- 6. dump
+# ---------------------------------------------------------------- 6. dumps
 Step (L 'Looking for blue screen dump files' 'Ricerca dei file di dump delle schermate blu')
 function Read-DumpHeader($path) {
   try {
@@ -738,7 +738,7 @@ Info ((L 'Minidumps found: {0}{1}' 'Minidump trovati: {0}{1}') -f $DumpRows.Coun
 $emptyDumps = @($Dumps | Where-Object { $_.Length -eq 0 })
 if ($emptyDumps.Count) { Add-Finding 'INFO' ((L '{0} empty dump file(s)' '{0} file di dump vuoti') -f $emptyDumps.Count) (L 'Windows started writing the dump but the PC turned off before it finished: a very abrupt power-off.' 'Windows ha iniziato a scrivere il dump ma il PC si è spento prima di finire: uno spegnimento molto brusco.') (L 'Points towards a power/hardware cause.' "Fa pensare a una causa di alimentazione o hardware.") 'sec-dumps' 'minidump 0 bytes empty crash dump' }
 
-# ---------------------------------------------------------------- 7. driver
+# ---------------------------------------------------------------- 7. drivers
 Step (L 'Third-party drivers loaded in the kernel' 'Driver di terze parti caricati nel kernel')
 $DrvRows = @()
 try {
@@ -758,7 +758,7 @@ $drvText = { "$($_.Driver) $($_.((L 'Vendor' 'Produttore'))) $($_.((L 'Descripti
 $risky = @($DrvRows | Where-Object { (& $drvText) -match 'avast|avg|kaspersky|mcafee|norton|symantec|bitdefender|eset|sophos|malwarebytes|vanguard|vgk|easyanticheat|battleye|faceit|rtcore|msio|asio|gdrv|winring|inpout|winio|physmem|cpuz|hwinfo|aida|razer|corsair|icue|armoury|aura|lghub|nzxt|throttlestop|xtu|ryzen master|amdryzenmaster|riot|openrgb|signalrgb|lian' })
 if ($risky.Count) { Add-Finding 'INFO' (L 'Antivirus/anti-cheat/overclocking/RGB drivers present' 'Presenti driver di antivirus, anti-cheat, overclock o RGB') (($risky | ForEach-Object { "$($_.Driver) ($($_.((L 'Vendor' 'Produttore'))))" }) -join ', ') (L 'These drivers are frequently involved in blue screens: if the BSODs are of the "Driver" type, try temporarily uninstalling these programs.' 'Questi driver sono spesso coinvolti nelle schermate blu: se le BSOD sono di tipo "Driver", prova a disinstallare temporaneamente questi programmi.') 'sec-drivers' "$(($risky | Select-Object -First 1).Driver) driver BSOD" }
 
-# Più programmi RGB insieme: si contendono il bus SMBus della RAM e i controller USB
+# Several RGB programs at once: they compete for the RAM SMBus and the USB controllers
 $rgbFamilies = [ordered]@{ 'Corsair iCUE' = 'corsair|icue|CorsairLLAccess'; 'OpenRGB' = 'openrgb'; 'SignalRGB' = 'signalrgb|signal rgb'; 'ASUS Armoury/Aura' = 'armoury|aura|lightingservice|asus.*light'; 'MSI Center/Mystic Light' = 'mystic|msi.*center|msi.*light'; 'GIGABYTE RGB Fusion/GCC' = 'rgb fusion|gigabyte control|\bgcc\b|gdrv'; 'NZXT CAM' = 'nzxt'; 'Lian Li L-Connect' = 'l-connect|lianli|lian li'; 'Razer Synapse/Chroma' = 'razer|chroma'; 'Logitech G Hub' = 'lghub|g hub' }
 $svcText = (@(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' } | ForEach-Object { "$($_.Name) $($_.DisplayName) $($_.PathName)" }) + @($DrvRows | ForEach-Object { & $drvText })) -join "`n"
 $rgbFound = @($rgbFamilies.Keys | Where-Object { $svcText -match $rgbFamilies[$_] })
@@ -776,7 +776,7 @@ try {
 } catch {}
 try { Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 15 HotFixID, Description, InstalledOn | Export-Csv (Join-Path $RawDir 'updates.csv') -NoTypeInformation -Encoding UTF8 } catch {}
 
-# ---------------------------------------------------------------- 8. analisi completa
+# ---------------------------------------------------------------- 8. full analysis
 $Tests = [ordered]@{}
 $Analyses = @()
 if ($Full) {
@@ -855,7 +855,7 @@ if ($Full) {
   $Tests['SFC verifyonly'] = $(if ($sRc -eq 0) { L 'OK - no integrity violations' 'OK - nessuna violazione di integrità' } else { (L 'VIOLATIONS FOUND (exit code {0}) - see data\dism-sfc.txt' 'VIOLAZIONI TROVATE (codice {0}) - vedi data\dism-sfc.txt') -f $sRc })
   if ($sRc -ne 0) { Add-Finding 'MEDIUM' (L 'Damaged system files' 'File di sistema danneggiati') (L 'SFC found Windows files that failed the integrity check.' "SFC ha trovato file di Windows che non superano il controllo di integrità.") $CatAction.system 'sec-tests' 'sfc found integrity violations fix DISM RestoreHealth' }
 
-  # ---- test di RAM e disco
+  # ---- RAM and disk tests
   Add-Type -TypeDefinition @'
 using System;
 using System.Diagnostics;
@@ -885,7 +885,7 @@ public static class CrashTests {
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll")] static extern IntPtr VirtualAlloc(IntPtr a, UIntPtr s, uint t, uint p);
   [DllImport("kernel32.dll")] static extern bool VirtualFree(IntPtr a, UIntPtr s, uint t);
-  // Restituisce: [MB, passaggi, blocchi corrotti, MB/s scrittura, MB/s lettura, codice errore Win32 (0 = ok), fase errore (0 nessuna, 1 creazione, 2 scrittura, 3 lettura)]
+  // Returns: [MB, passes, corrupted blocks, write MB/s, read MB/s, Win32 error code (0 = ok), failed phase (0 none, 1 create, 2 write, 3 read)]
   public static long[] DiskTest(string path, int totalMB, int passes) {
     const int chunk = 4 * 1024 * 1024; int nChunks = totalMB / 4; int per = chunk / 8;
     IntPtr buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)chunk, 0x3000, 0x04);
@@ -944,7 +944,7 @@ public static class CrashTests {
   $Tests[(L 'Note' 'Nota')] = L 'A short test that passes does not rule out an intermittent fault. For RAM the most reliable test is MemTest86 from a USB stick.' 'Un test breve superato non esclude un guasto intermittente. Per la RAM il test più affidabile è MemTest86 da chiavetta USB.'
 }
 
-# ---------------------------------------------------------------- 9. verdetto
+# ---------------------------------------------------------------- 9. verdict
 Step (L 'Generating the report' 'Creazione del report')
 if (-not $Kp41Rows.Count -and -not $BsodRows.Count) {
   Add-Finding 'INFO' ((L 'No unexpected shutdowns logged in the last {0} days' 'Nessuno spegnimento imprevisto registrato negli ultimi {0} giorni') -f $Days) (L 'Windows did not record any crash or sudden shutdown in this period.' 'Windows non ha registrato crash o spegnimenti improvvisi in questo periodo.') (L 'If the problem exists, it may be sleep/hibernation, a monitor turning off (PC still on) or older events: run again with a longer period.' 'Se il problema esiste, può trattarsi di sospensione/ibernazione, di un monitor che si spegne (col PC acceso) o di eventi più vecchi: ripeti con un periodo più lungo.') '' 'PC turns off but no Kernel-Power 41 event'
@@ -961,7 +961,7 @@ $Main = if ($nHard -gt $nBsod -and $nHard -ge 1) { L 'The PC turns off instantly
   elseif ($CatCount.gpu) { L 'No crashes, but graphics driver problems: see the graphics findings.' 'Nessun crash, ma problemi del driver video: vedi i risultati sulla grafica.' }
   else { L 'No obvious cause in the logs: see the findings below.' 'Nessuna causa evidente nei registri: vedi i risultati qui sotto.' }
 
-# ---------------------------------------------------------------- report HTML
+# ---------------------------------------------------------------- HTML report
 $css = @'
 :root{--bg:#f4f6f9;--fg:#1d2128;--card:#fff;--mut:#5b6472;--bd:#dde1e7;--hi:#c62828;--md:#e08600;--lo:#90a4ae;--in:#1565c0;--th:#eef1f5;--acc:#1565c0}
 @media (prefers-color-scheme:dark){:root{--bg:#121519;--fg:#e6e9ee;--card:#1c2026;--mut:#9aa3b1;--bd:#2f3640;--hi:#ef5350;--md:#ffb74d;--lo:#607d8b;--in:#64b5f6;--th:#232830;--acc:#64b5f6}}
@@ -1060,7 +1060,7 @@ $html = New-Object Text.StringBuilder
 function W($s) { [void]$html.Append($s) }
 W "<!doctype html><html lang=$Lang><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>$(L 'Crash report' 'Report crash') $(Enc $env:COMPUTERNAME)</title><style>$css</style></head><body><div class=layout>"
 
-# Barra laterale
+# Sidebar
 W "<nav class=side><div class=brand>$(L 'Crash report' 'Report crash')</div>"
 W "<a href='#top'>$(L 'Summary' 'Riepilogo')</a><a href='#findings'>$(L 'Findings' 'Risultati') <span class=cnt>$($Findings.Count)</span></a>"
 W "<div class=grp>$(L 'Events by category' 'Eventi per categoria')</div><a href='#events' data-go='all'>$(L 'All events' 'Tutti gli eventi') <span class=cnt>$($Ev.Count)</span></a>"
@@ -1069,7 +1069,7 @@ W "<div class=grp>$(L 'Details' 'Dettagli')</div><a href='#sec-dumps'>Dump &amp;
 if ($Full) { W "<a href='#sec-tests'>Test</a>" }
 W "<a href='#sec-platform'>$(L 'Platform' 'Piattaforma')</a><a href='#sec-system'>$(L 'System' 'Sistema')</a><a href='#sec-disks'>$(L 'Disks' 'Dischi')</a><a href='#sec-drivers'>Driver <span class=cnt>$($DrvRows.Count)</span></a><a href='#sec-top'>$(L 'Most frequent errors' 'Errori più frequenti')</a><a href='#sec-notes'>$(L 'Limits &amp; tips' 'Limiti e consigli')</a></nav>"
 
-# Riepilogo
+# Summary
 W "<main><section id=top><h1>$(L 'Crash and sudden shutdown report' 'Report di crash e spegnimenti improvvisi')</h1><div class=mut>$(Enc $env:COMPUTERNAME) &middot; $(Enc "$($cs.Manufacturer) $($cs.Model)") &middot; $(L 'generated' 'creato il') $((Get-Date).ToString($DF)) &middot; $(L 'last' 'ultimi') $Days $(L 'days' 'giorni') &middot; $(L 'mode' 'modalità') $(if ($Full) { L 'full' 'completa' } else { L 'quick' 'rapida' }) &middot; Crash Analyzer $ScriptVersion</div>"
 W "<div class='card hyp'>$(Enc $Main)</div><div class=kpi>"
 $kpis = @(
@@ -1079,7 +1079,7 @@ $kpis = @(
 foreach ($k in $kpis) { W "<a href='#events' data-go='$($k[0])' class='$(if (-not $k[1]) { 'zero' })' style='--c:$($Cats[$k[0]][1])'><b>$($k[1])</b><span>$(Enc $k[2])</span></a>" }
 W "</div></section>"
 
-# Risultati
+# Findings
 W "<section id=findings><h2>$(L 'Findings and what to do' 'Risultati e cosa fare')</h2>"
 foreach ($f in $Findings) {
   $lnk = if ($f.Link) { $lbl = if ($f.Link -like 'sec-*') { L 'Go to details &rarr;' 'Vai ai dettagli &rarr;' } else { (L 'Show {0} related event(s) &rarr;' 'Mostra {0} eventi collegati &rarr;') -f $CatCount[$f.Link] }; "<a $(LinkAttr $f.Link)>$lbl</a>" } else { '' }
@@ -1087,7 +1087,7 @@ foreach ($f in $Findings) {
 }
 W "</section>"
 
-# Eventi
+# Events
 W "<section id=events><h2>$(L 'Events (newest first)' 'Eventi (dal più recente)')</h2><div class=chips><button class=chip data-go='all'>$(L 'All' 'Tutti') <span class=cnt>$($Ev.Count)</span></button>"
 foreach ($k in $Cats.Keys) { if ($CatCount[$k]) { W "<button class=chip data-go='$k'><span class=dot style='background:$($Cats[$k][1])'></span>$(Enc $Cats[$k][0]) <span class=cnt>$($CatCount[$k])</span></button>" } }
 W "</div><div class=tools><input id=q type=search placeholder='$(L 'Filter events by text (e.g. ntfs, nvlddmkm, 0x1A, chrome.exe)...' 'Filtra gli eventi per testo (es. ntfs, nvlddmkm, 0x1A, chrome.exe)...')'><span id=shown class=mut></span></div>"
@@ -1103,7 +1103,7 @@ foreach ($e in $Ev) {
 }
 W "</tbody></table><div id=noev class=empty hidden>$(L 'No events match the filter.' 'Nessun evento corrisponde al filtro.')</div></div></section>"
 
-# Dump
+# Dumps
 W ("<section id=sec-dumps><h2>$(L 'Dump files &amp; WinDbg analysis' 'File di dump e analisi WinDbg')</h2>" + (HtmlTable $DumpRows))
 if ($memInfo) { W "<p class=mut>MEMORY.DMP: $([math]::Round($memInfo.Length / 1MB)) MB $(L 'dated' 'del') $($memInfo.LastWriteTime.ToString($DF)) ($(L 'not copied into the report because of its size' 'non copiato nel report per le dimensioni'): $(Enc $memDmp))</p>" }
 if ($Full) { W ('<h3>WinDbg !analyze -v</h3>' + (HtmlTable $Analyses) + "<p class=mut>$(L 'Full output in the windbg-analysis-*.txt files.' 'Output completo nei file windbg-analysis-*.txt.')</p>") } else { W "<p class=mut>$(L 'Run the FULL analysis (option 2) to analyze the dumps with WinDbg.' "Esegui l'analisi COMPLETA (opzione 2) per analizzare i dump con WinDbg.")</p>" }
@@ -1121,7 +1121,7 @@ W "</main></div><script>$js</script></body></html>"
 $htmlPath = Join-Path $OutDir 'REPORT.html'
 [IO.File]::WriteAllText($htmlPath, $html.ToString(), (New-Object Text.UTF8Encoding $true))
 
-# Versione testo (da incollare in chat o email)
+# Text version (to paste into a chat or an email)
 $txt = New-Object Text.StringBuilder
 [void]$txt.AppendLine("$(L 'CRASH REPORT' 'REPORT CRASH') - $env:COMPUTERNAME - $((Get-Date).ToString($DF)) - $(L 'last' 'ultimi') $Days $(L 'days' 'giorni') - Crash Analyzer $ScriptVersion")
 [void]$txt.AppendLine(('=' * 78))
@@ -1156,7 +1156,7 @@ foreach ($d in $DrvRows) { [void]$txt.AppendLine("  $($d.Driver) - $($d.((L 'Ven
 $txtPath = Join-Path $OutDir 'REPORT.txt'
 [IO.File]::WriteAllText($txtPath, $txt.ToString(), (New-Object Text.UTF8Encoding $true))
 
-# JSON per la dashboard di Monitor Processi (chiavi stabili in inglese, testi nella lingua scelta)
+# JSON for the PC-control dashboard (stable English keys, text in the chosen language)
 $zip = if ($NoZip) { $null } else { "$OutDir.zip" }
 function RowsOut($rows) { @($rows | ForEach-Object { $o = [ordered]@{}; foreach ($p in $_.PSObject.Properties) { $o[$p.Name] = Iso $p.Value }; $o }) }
 $jsonPath = Join-Path $OutDir 'report.json'
@@ -1181,7 +1181,7 @@ if ($Json) {
 # ZIP
 if ($zip) { try { Compress-Archive -Path (Join-Path $OutDir '*') -DestinationPath $zip -Force -ErrorAction Stop } catch { Warn "$(L 'ZIP not created' 'ZIP non creato'): $_"; $zip = $null } }
 
-# ---------------------------------------------------------------- riepilogo a schermo
+# ---------------------------------------------------------------- on-screen summary
 Write-Host ''
 Write-Host '  =====================================================' -ForegroundColor Green
 Write-Host (L '   RESULT' '   RISULTATO') -ForegroundColor Green

@@ -1,4 +1,4 @@
-"""Estrae l'icona di un eseguibile e la converte in PNG."""
+"""Extracts an executable's icon and converts it to PNG."""
 import ctypes
 import io
 from ctypes import wintypes
@@ -52,7 +52,7 @@ def _render(hicon, size, flags):
 
 
 def extract_png(path, size=32):
-    """Ritorna i byte PNG dell'icona principale dell'eseguibile, o None se non ne ha."""
+    """Returns the PNG bytes of the executable's main icon, or None if it has none."""
     hicon, iid = wintypes.HICON(), wintypes.UINT()
     n = _user32.PrivateExtractIconsW(path, 0, size, size, ctypes.byref(hicon), ctypes.byref(iid), 1, 0)
     if n == 0 or n == 0xFFFFFFFF or not hicon.value:
@@ -60,7 +60,7 @@ def extract_png(path, size=32):
     try:
         img = _render(hicon, size, DI_NORMAL)
         if img.getchannel("A").getextrema()[1] == 0:
-            # Icona vecchio stile senza canale alfa: ricava la trasparenza dalla maschera
+            # Old-style icon without an alpha channel: derive transparency from the mask
             mask = _render(hicon, size, DI_MASK).convert("L")
             alpha = mask.point(lambda v: 0 if v > 128 else 255)
             img = _render(hicon, size, DI_IMAGE)

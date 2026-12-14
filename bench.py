@@ -1,7 +1,7 @@
-"""Benchmark rapido per il confronto prima/dopo: CPU (un core e tutti i core), memoria, disco di sistema e rete.
+"""Quick benchmark for before/after comparisons: CPU (single core and all cores), memory, system disk and network.
 
-Dura circa 30-40 secondi. I risultati stanno in data\\benchmarks.json e si possono confrontare tra loro.
-Le misure variano di qualche punto percentuale da una prova all'altra: differenze sotto il 5% non sono significative.
+Takes about 30-40 seconds. Results are stored in data\\benchmarks.json and can be compared with each other.
+Measurements vary by a few percentage points from one run to the next: differences under 5% are not significant.
 """
 import ctypes
 import hashlib
@@ -40,13 +40,13 @@ NO_BUFFERING, WRITE_THROUGH, SEQUENTIAL, RANDOM = 0x20000000, 0x80000000, 0x0800
 def _hash_for(seconds, buf):
     n, end = 0, time.perf_counter() + seconds
     while time.perf_counter() < end:
-        hashlib.sha256(buf).digest()  # hashlib rilascia il GIL: i thread lavorano davvero in parallelo
+        hashlib.sha256(buf).digest()  # hashlib releases the GIL: threads really do run in parallel
         n += len(buf)
     return n
 
 
 def cpu_test(seconds=2.5, tries=2):
-    """Migliore di più prove: riduce l'effetto di altri programmi che occupano la CPU in quel momento."""
+    """Best of several runs: reduces the effect of other programs using the CPU at that moment."""
     buf = os.urandom(8 * 2**20)
     single = max(_hash_for(seconds, buf) for _ in range(tries)) / seconds / 2**20
     threads = psutil.cpu_count() or 4
@@ -62,7 +62,7 @@ def mem_test(size_mb=512, rounds=6):
     best = 0
     for _ in range(rounds):
         t = time.perf_counter()
-        dst = bytes(src)  # copia di 512 MB: lettura + scrittura
+        dst = bytes(src)  # 512 MB copy: read + write
         dt = time.perf_counter() - t
         best = max(best, size_mb / dt / 1024)
         del dst
@@ -73,7 +73,7 @@ def disk_test(size_mb=1024, chunk_mb=4, random_seconds=3):
     folder = os.path.join(os.environ.get("SystemDrive", "C:") + "\\", "")
     free = psutil.disk_usage(folder).free
     if free < (size_mb * 2**20) * 5:
-        return {"error": "spazio libero insufficiente"}
+        return {"error": "not enough free space"}
     path = os.path.join(tempfile.gettempdir(), f"mp-bench-{uuid.uuid4().hex[:8]}.bin")
     chunk = chunk_mb * 2**20
     buf = _k32.VirtualAlloc(None, chunk, 0x3000, 0x04)
@@ -82,7 +82,7 @@ def disk_test(size_mb=1024, chunk_mb=4, random_seconds=3):
     try:
         h = _k32.CreateFileW(path, 0xC0000000, 0, None, 2, NO_BUFFERING | WRITE_THROUGH | SEQUENTIAL, None)
         if h == INVALID:
-            return {"error": f"errore {ctypes.get_last_error()}"}
+            return {"error": f"error {ctypes.get_last_error()}"}
         w = wintypes.DWORD()
         t = time.perf_counter()
         for _ in range(size_mb // chunk_mb):
@@ -98,7 +98,7 @@ def disk_test(size_mb=1024, chunk_mb=4, random_seconds=3):
             best = max(best, size_mb / (time.perf_counter() - t))
             _k32.CloseHandle(h)
         out["seq_read"] = round(best)
-        # Letture casuali da 4 KB, una alla volta (QD1): misura la latenza, che è ciò che si sente aprendo programmi
+        # Random 4 KB reads, one at a time (QD1): measures latency, which is what you feel when opening programs
         import random
         h = _k32.CreateFileW(path, 0x80000000, 0, None, 3, NO_BUFFERING | RANDOM, None)
         blocks = size_mb * 256
@@ -123,12 +123,12 @@ def disk_test(size_mb=1024, chunk_mb=4, random_seconds=3):
 
 def net_test():
     rows = network.stability_test(pings=10, interval=0.1)
-    inet = [r for r in rows if r["label"] != "Router di casa" and r["avg"] is not None]
+    inet = [r for r in rows if r["label"] != "Home router" and r["avg"] is not None]
     dns = [ip for ip in network.system_dns() if ":" not in ip]
     dtimes = []
     if dns:
         for n in network.DNS_NAMES[:5]:
-            network.dns_query(dns[0], n)  # scalda la cache del server DNS
+            network.dns_query(dns[0], n)  # warms up the DNS server cache
             t = network.dns_query(dns[0], n)
             if t is not None:
                 dtimes.append(t)
@@ -136,14 +136,14 @@ def net_test():
             "lost": sum(r["lost"] for r in inet), "dns": round(statistics.median(dtimes), 1) if dtimes else None}
 
 
-# ---------------------------------------------------------------- esecuzione e archivio
+# ---------------------------------------------------------------- running and storage
 
-METRICS = [  # chiave, etichetta, unità, più alto è meglio
-    ("cpu.single", "CPU, un core", "MB/s", True), ("cpu.multi", "CPU, tutti i core", "MB/s", True),
-    ("mem.copy_gbs", "Memoria (copia)", "GB/s", True),
-    ("disk.seq_read", "Disco, lettura sequenziale", "MB/s", True), ("disk.seq_write", "Disco, scrittura sequenziale", "MB/s", True),
-    ("disk.rand4k_iops", "Disco, letture casuali 4K", "IOPS", True), ("disk.rand4k_us", "Disco, latenza 4K", "µs", False),
-    ("net.latency", "Rete, latenza internet", "ms", False), ("net.jitter", "Rete, jitter", "ms", False), ("net.dns", "DNS, risposta", "ms", False),
+METRICS = [  # key, label, unit, higher is better
+    ("cpu.single", "CPU, single core", "MB/s", True), ("cpu.multi", "CPU, all cores", "MB/s", True),
+    ("mem.copy_gbs", "Memory (copy)", "GB/s", True),
+    ("disk.seq_read", "Disk, sequential read", "MB/s", True), ("disk.seq_write", "Disk, sequential write", "MB/s", True),
+    ("disk.rand4k_iops", "Disk, random 4K reads", "IOPS", True), ("disk.rand4k_us", "Disk, 4K latency", "µs", False),
+    ("net.latency", "Network, internet latency", "ms", False), ("net.jitter", "Network, jitter", "ms", False), ("net.dns", "DNS, response time", "ms", False),
 ]
 
 
@@ -163,7 +163,7 @@ class Bench:
     def start(self, label):
         with self.lock:
             if self.status and self.status.get("state") == "running":
-                return {"ok": False, "msg": "Un benchmark è già in corso."}
+                return {"ok": False, "msg": "A benchmark is already running."}
             self.status = {"state": "running", "step": "CPU", "started": time.time()}
         threading.Thread(target=self._run, args=(label,), daemon=True).start()
         return {"ok": True}
@@ -177,11 +177,11 @@ class Bench:
                "load_cpu": psutil.cpu_percent(1.0)}
         try:
             res["cpu"] = cpu_test()
-            self._step("memoria")
+            self._step("memory")
             res["mem"] = mem_test()
-            self._step("disco")
+            self._step("disk")
             res["disk"] = disk_test()
-            self._step("rete")
+            self._step("network")
             res["net"] = net_test()
             res["duration"] = round(time.time() - res["ts"])
             data = _load()
@@ -189,7 +189,7 @@ class Bench:
             os.makedirs(os.path.dirname(FILE), exist_ok=True)
             with open(FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=1)
-            journal.add("bench", f"Benchmark: {res['label']}", f"CPU {res['cpu']['single']}/{res['cpu']['multi']} MB/s · disco {res['disk'].get('seq_read', '?')} MB/s",
+            journal.add("bench", f"Benchmark: {res['label']}", f"CPU {res['cpu']['single']}/{res['cpu']['multi']} MB/s · disk {res['disk'].get('seq_read', '?')} MB/s",
                         after={"bench_id": res["id"]})
             with self.lock:
                 self.status = {"state": "done", "id": res["id"]}

@@ -1,7 +1,7 @@
-"""Pulizia guidata: dimensione delle cache e dei file temporanei più comuni e pulsante per svuotarli.
+"""Guided cleanup: size of the most common caches and temporary files, with a button to empty them.
 
-Regola: si cancella solo ciò che si ricrea da solo (cache, temporanei, dump vecchi, rapporti di errore).
-I file personali (es. Download) vengono solo mostrati. Ogni pulizia finisce nel diario con lo spazio liberato.
+Rule: only what recreates itself is deleted (caches, temp files, old dumps, error reports).
+Personal files (for example Downloads) are only shown. Every cleanup goes into the Journal with the space freed.
 """
 import ctypes
 import os
@@ -30,7 +30,7 @@ def _which(name):
 
 
 def _uv_caches():
-    """Cache di uv in uso (UV_CACHE_DIR, se impostata) più la cartella predefinita, che resta orfana quando la cache viene spostata."""
+    """The uv cache in use (UV_CACHE_DIR, if set) plus the default folder, which is left orphaned when the cache is moved."""
     out = []
     for d in (os.environ.get("UV_CACHE_DIR", ""), os.path.join(LOCAL, r"uv\cache")):
         if d and os.path.normcase(os.path.abspath(d)) not in [os.path.normcase(os.path.abspath(o)) for o in out]:
@@ -38,56 +38,56 @@ def _uv_caches():
     return out
 
 
-# Ogni voce: id, gruppo, titolo, cartelle (per la dimensione), metodo di pulizia, programmi da chiudere prima,
-# amministratore, consigliata, nota. Le voci la cui cartella non esiste non vengono mostrate.
+# Each entry: id, group, title, folders (for the size), cleanup method, programs to close first,
+# administrator, recommended, note. Entries whose folder does not exist are not shown.
 TARGETS = [
-    {"id": "temp", "group": "Windows", "title": "File temporanei dell'utente", "paths": [os.environ.get("TEMP", "")],
-     "clean": "files", "age": 86400, "note": "Solo i file più vecchi di un giorno: quelli in uso dai programmi aperti restano.", "rec": True},
-    {"id": "wintemp", "group": "Windows", "title": "File temporanei di Windows", "paths": [os.path.join(WINDIR, "Temp")],
+    {"id": "temp", "group": "Windows", "title": "User temporary files", "paths": [os.environ.get("TEMP", "")],
+     "clean": "files", "age": 86400, "note": "Only files older than one day: those in use by open programs are left alone.", "rec": True},
+    {"id": "wintemp", "group": "Windows", "title": "Windows temporary files", "paths": [os.path.join(WINDIR, "Temp")],
      "clean": "ps", "admin": True, "ps": "Get-ChildItem -LiteralPath \"$env:SystemRoot\\Temp\" -Force | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue",
-     "note": "Solo i file più vecchi di un giorno.", "rec": True},
-    {"id": "crashdumps", "group": "Windows", "title": "Dump dei programmi andati in crash", "paths": [os.path.join(LOCAL, "CrashDumps")],
-     "clean": "files", "age": 0, "note": "Servono solo agli sviluppatori per capire un crash già avvenuto.", "rec": True},
-    {"id": "wer", "group": "Windows", "title": "Rapporti di errore di Windows", "paths": [os.path.join(PROGRAMDATA, r"Microsoft\Windows\WER\ReportArchive"), os.path.join(PROGRAMDATA, r"Microsoft\Windows\WER\ReportQueue")],
+     "note": "Only files older than one day.", "rec": True},
+    {"id": "crashdumps", "group": "Windows", "title": "Program crash dumps", "paths": [os.path.join(LOCAL, "CrashDumps")],
+     "clean": "files", "age": 0, "note": "Only developers need them, to understand a crash that already happened.", "rec": True},
+    {"id": "wer", "group": "Windows", "title": "Windows error reports", "paths": [os.path.join(PROGRAMDATA, r"Microsoft\Windows\WER\ReportArchive"), os.path.join(PROGRAMDATA, r"Microsoft\Windows\WER\ReportQueue")],
      "clean": "ps", "admin": True, "ps": "foreach ($d in \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\", \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\") { Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }",
-     "note": "Rapporti già inviati o in coda per Microsoft.", "rec": True},
-    {"id": "minidump", "group": "Windows", "title": "Dump delle schermate blu", "paths": [os.path.join(WINDIR, "Minidump"), os.path.join(WINDIR, "MEMORY.DMP")],
+     "note": "Reports already sent to Microsoft or queued to be sent.", "rec": True},
+    {"id": "minidump", "group": "Windows", "title": "Blue screen dumps", "paths": [os.path.join(WINDIR, "Minidump"), os.path.join(WINDIR, "MEMORY.DMP")],
      "clean": "ps", "admin": True, "ps": "Get-ChildItem -LiteralPath \"$env:SystemRoot\\Minidump\" -Filter *.dmp -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath \"$env:SystemRoot\\MEMORY.DMP\" -Force -ErrorAction SilentlyContinue",
-     "note": "Crash Analyzer li usa per capire quale driver causa le schermate blu: cancellali solo dopo aver fatto un'analisi.", "rec": False},
-    {"id": "wudownload", "group": "Windows", "title": "Download di Windows Update già installati", "paths": [os.path.join(WINDIR, r"SoftwareDistribution\Download")],
+     "note": "Crash Analyzer uses them to work out which driver causes the blue screens: delete them only after running an analysis.", "rec": False},
+    {"id": "wudownload", "group": "Windows", "title": "Windows Update downloads already installed", "paths": [os.path.join(WINDIR, r"SoftwareDistribution\Download")],
      "clean": "ps", "admin": True, "ps": "Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue; Get-ChildItem -LiteralPath \"$env:SystemRoot\\SoftwareDistribution\\Download\" -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Start-Service wuauserv, bits -ErrorAction SilentlyContinue",
-     "note": "Windows li riscarica se servono. Non farlo mentre è in corso un aggiornamento.", "rec": False},
-    {"id": "dism", "group": "Windows", "title": "Componenti di Windows sostituiti (DISM)", "paths": [], "sizeless": True,
+     "note": "Windows downloads them again if needed. Do not do this while an update is in progress.", "rec": False},
+    {"id": "dism", "group": "Windows", "title": "Superseded Windows components (DISM)", "paths": [], "sizeless": True,
      "clean": "ps", "admin": True, "ps": "Dism.exe /Online /Cleanup-Image /StartComponentCleanup /Quiet | Out-Null",
-     "note": "Rimuove le vecchie versioni dei componenti sostituite dagli aggiornamenti. Sicuro, ma può richiedere 5-15 minuti; dopo non si possono disinstallare gli aggiornamenti già installati.", "rec": False},
-    {"id": "recycle", "group": "Windows", "title": "Cestino", "paths": [], "recycle": True, "clean": "recycle",
-     "note": "Svuotare il cestino cancella definitivamente i file.", "rec": False},
-    {"id": "npm", "group": "Sviluppo", "title": "Cache di npm", "paths": [os.path.join(LOCAL, "npm-cache")], "clean": "cmd", "cmd": ["npm", "cache", "clean", "--force"],
-     "tool": "npm", "note": "Si riempie di nuovo alla prossima installazione di pacchetti.", "rec": True},
-    {"id": "pip", "group": "Sviluppo", "title": "Cache di pip", "paths": [os.path.join(LOCAL, r"pip\cache")], "clean": "cmd", "cmd": [sys.executable, "-m", "pip", "cache", "purge"],
-     "note": "Si riempie di nuovo alla prossima installazione di pacchetti.", "rec": True},
-    {"id": "uv", "group": "Sviluppo", "title": "Cache di uv", "paths": _uv_caches(), "clean": "cmd", "cmd": ["uv", "cache", "clean"], "tool": "uv",
+     "note": "Removes the old versions of components that updates have replaced. Safe, but it can take 5-15 minutes; afterwards the updates already installed can no longer be uninstalled.", "rec": False},
+    {"id": "recycle", "group": "Windows", "title": "Recycle Bin", "paths": [], "recycle": True, "clean": "recycle",
+     "note": "Emptying the Recycle Bin permanently deletes the files.", "rec": False},
+    {"id": "npm", "group": "Development", "title": "npm cache", "paths": [os.path.join(LOCAL, "npm-cache")], "clean": "cmd", "cmd": ["npm", "cache", "clean", "--force"],
+     "tool": "npm", "note": "It fills up again the next time you install packages.", "rec": True},
+    {"id": "pip", "group": "Development", "title": "pip cache", "paths": [os.path.join(LOCAL, r"pip\cache")], "clean": "cmd", "cmd": [sys.executable, "-m", "pip", "cache", "purge"],
+     "note": "It fills up again the next time you install packages.", "rec": True},
+    {"id": "uv", "group": "Development", "title": "uv cache", "paths": _uv_caches(), "clean": "cmd", "cmd": ["uv", "cache", "clean"], "tool": "uv",
      "env_path": "UV_CACHE_DIR", "env": {"UV_LOCK_TIMEOUT": "15"},
-     "busy_hint": "La cache è in uso da un programma avviato con uv o uvx: chiudilo e riprova.",
-     "note": "Non tocca le versioni di Python installate con uv. Comprende la vecchia cartella predefinita, se la cache è stata spostata.", "rec": True},
-    {"id": "yarn", "group": "Sviluppo", "title": "Cache di Yarn", "paths": [os.path.join(LOCAL, r"Yarn\Cache")], "clean": "cmd", "cmd": ["yarn", "cache", "clean"], "tool": "yarn", "rec": True},
-    {"id": "pnpm", "group": "Sviluppo", "title": "Pacchetti inutilizzati di pnpm", "paths": [os.path.join(LOCAL, r"pnpm\store")], "clean": "cmd", "cmd": ["pnpm", "store", "prune"], "tool": "pnpm", "rec": True},
-    {"id": "nuget", "group": "Sviluppo", "title": "Cache di NuGet (.NET)", "paths": [os.path.join(HOME, r".nuget\packages"), os.path.join(LOCAL, r"NuGet\v3-cache")], "clean": "cmd", "cmd": ["dotnet", "nuget", "locals", "all", "--clear"], "tool": "dotnet",
-     "note": "I progetti .NET riscaricano i pacchetti al prossimo build.", "rec": False},
-    {"id": "docker", "group": "Sviluppo", "title": "Docker: immagini e cache di build inutilizzate", "paths": [os.path.join(LOCAL, r"Docker\wsl\disk\docker_data.vhdx")], "clean": "docker", "tool": "docker", "nototal": True,
-     "note": "Rimuove le immagini non usate da nessun container e la cache di build. I volumi (database dei progetti) restano. Serve Docker Desktop avviato.", "rec": False},
-    {"id": "dockervhd", "group": "Sviluppo", "title": "Docker: compatta il disco virtuale", "paths": [os.path.join(LOCAL, r"Docker\wsl\disk\docker_data.vhdx")], "clean": "vhd", "admin": True, "nototal": True,
-     "note": "Dopo aver tolto immagini e cache il file su disco non si riduce da solo: la compattazione restituisce lo spazio. Chiude Docker Desktop e WSL.", "rec": False},
-    {"id": "nvshader", "group": "Grafica e app", "title": "Cache degli shader NVIDIA", "paths": [os.path.join(LOCAL, r"NVIDIA\DXCache"), os.path.join(LOCAL, r"NVIDIA\GLCache")], "clean": "files", "age": 0,
-     "note": "I giochi la ricostruiscono: i primi minuti possono avere qualche scatto. Utile solo se un gioco ha problemi grafici dopo un aggiornamento dei driver.", "rec": False},
-    {"id": "amdshader", "group": "Grafica e app", "title": "Cache degli shader AMD", "paths": [os.path.join(LOCAL, r"AMD\DxCache"), os.path.join(LOCAL, r"AMD\DxcCache"), os.path.join(LOCAL, r"AMD\GLCache"), os.path.join(LOCAL, r"AMD\VkCache")], "clean": "files", "age": 0,
-     "note": "Come per NVIDIA: i giochi la ricostruiscono.", "rec": False},
-    {"id": "d3dshader", "group": "Grafica e app", "title": "Cache degli shader DirectX", "paths": [os.path.join(LOCAL, "D3DSCache")], "clean": "files", "age": 0, "note": "Si ricostruisce da sola.", "rec": False},
-    {"id": "spotify", "group": "Grafica e app", "title": "Cache di Spotify", "paths": [os.path.join(LOCAL, r"Spotify\Data")], "clean": "files", "age": 0, "close": ["Spotify.exe"],
-     "note": "I brani scaricati per l'ascolto offline vanno riscaricati.", "rec": False},
-    {"id": "discord", "group": "Grafica e app", "title": "Cache di Discord", "paths": [os.path.join(ROAMING, r"discord\Cache"), os.path.join(ROAMING, r"discord\Code Cache"), os.path.join(ROAMING, r"discord\GPUCache")], "clean": "files", "age": 0, "close": ["Discord.exe"], "rec": True},
-    {"id": "downloads", "group": "Solo da controllare", "title": "Cartella Download", "paths": [os.path.join(HOME, "Downloads")], "clean": "open",
-     "note": "Contiene file tuoi: il monitor non la svuota. Aprila e cancella a mano quello che non serve.", "rec": False},
+     "busy_hint": "The cache is in use by a program started with uv or uvx: close it and try again.",
+     "note": "Does not touch the Python versions installed with uv. Includes the old default folder if the cache was moved.", "rec": True},
+    {"id": "yarn", "group": "Development", "title": "Yarn cache", "paths": [os.path.join(LOCAL, r"Yarn\Cache")], "clean": "cmd", "cmd": ["yarn", "cache", "clean"], "tool": "yarn", "rec": True},
+    {"id": "pnpm", "group": "Development", "title": "Unused pnpm packages", "paths": [os.path.join(LOCAL, r"pnpm\store")], "clean": "cmd", "cmd": ["pnpm", "store", "prune"], "tool": "pnpm", "rec": True},
+    {"id": "nuget", "group": "Development", "title": "NuGet cache (.NET)", "paths": [os.path.join(HOME, r".nuget\packages"), os.path.join(LOCAL, r"NuGet\v3-cache")], "clean": "cmd", "cmd": ["dotnet", "nuget", "locals", "all", "--clear"], "tool": "dotnet",
+     "note": ".NET projects download the packages again on the next build.", "rec": False},
+    {"id": "docker", "group": "Development", "title": "Docker: unused images and build cache", "paths": [os.path.join(LOCAL, r"Docker\wsl\disk\docker_data.vhdx")], "clean": "docker", "tool": "docker", "nototal": True,
+     "note": "Removes the images not used by any container, and the build cache. Volumes (project databases) are kept. Docker Desktop must be running.", "rec": False},
+    {"id": "dockervhd", "group": "Development", "title": "Docker: compact the virtual disk", "paths": [os.path.join(LOCAL, r"Docker\wsl\disk\docker_data.vhdx")], "clean": "vhd", "admin": True, "nototal": True,
+     "note": "After you remove images and cache, the file on disk does not shrink by itself: compacting gives the space back. Closes Docker Desktop and WSL.", "rec": False},
+    {"id": "nvshader", "group": "Graphics and apps", "title": "NVIDIA shader cache", "paths": [os.path.join(LOCAL, r"NVIDIA\DXCache"), os.path.join(LOCAL, r"NVIDIA\GLCache")], "clean": "files", "age": 0,
+     "note": "Games rebuild it: the first few minutes may stutter. Only useful if a game has graphics problems after a driver update.", "rec": False},
+    {"id": "amdshader", "group": "Graphics and apps", "title": "AMD shader cache", "paths": [os.path.join(LOCAL, r"AMD\DxCache"), os.path.join(LOCAL, r"AMD\DxcCache"), os.path.join(LOCAL, r"AMD\GLCache"), os.path.join(LOCAL, r"AMD\VkCache")], "clean": "files", "age": 0,
+     "note": "As with NVIDIA: games rebuild it.", "rec": False},
+    {"id": "d3dshader", "group": "Graphics and apps", "title": "DirectX shader cache", "paths": [os.path.join(LOCAL, "D3DSCache")], "clean": "files", "age": 0, "note": "It rebuilds itself.", "rec": False},
+    {"id": "spotify", "group": "Graphics and apps", "title": "Spotify cache", "paths": [os.path.join(LOCAL, r"Spotify\Data")], "clean": "files", "age": 0, "close": ["Spotify.exe"],
+     "note": "Songs downloaded for offline listening have to be downloaded again.", "rec": False},
+    {"id": "discord", "group": "Graphics and apps", "title": "Discord cache", "paths": [os.path.join(ROAMING, r"discord\Cache"), os.path.join(ROAMING, r"discord\Code Cache"), os.path.join(ROAMING, r"discord\GPUCache")], "clean": "files", "age": 0, "close": ["Discord.exe"], "rec": True},
+    {"id": "downloads", "group": "Review only", "title": "Downloads folder", "paths": [os.path.join(HOME, "Downloads")], "clean": "open",
+     "note": "It contains your own files: the monitor does not empty it. Open it and delete by hand what you do not need.", "rec": False},
 ]
 
 
@@ -108,7 +108,7 @@ def _size(path, max_files=400000):
             return 0
     total, n = 0, 0
     for root, dirs, files in os.walk(path, onerror=lambda e: None):
-        # os.walk segue le junction (prima di Python 3.12): l'archivio di pnpm ne contiene verso i progetti
+        # os.walk follows junctions (before Python 3.12): the pnpm store contains some pointing to projects
         dirs[:] = [d for d in dirs if not _is_link(os.path.join(root, d))]
         for f in files:
             try:
@@ -192,7 +192,7 @@ class Cleaner:
             return {"items": out, "updated": self.updated, "scanning": self.scanning, "busy": self.busy,
                     "total": sum(i["size"] or 0 for i in out if not i["open"] and not i["nototal"])}
 
-    # ------------------------------------------------------------ pulizia
+    # ------------------------------------------------------------ cleanup
 
     def _clean_one(self, t):
         kind = t["clean"]
@@ -210,7 +210,7 @@ class Cleaner:
                         else:
                             os.remove(entry.path)
                     except OSError:
-                        pass  # file in uso: resta
+                        pass  # file in use: it stays
             return ""
         if kind == "cmd":
             cmd = list(t["cmd"])
@@ -221,7 +221,7 @@ class Cleaner:
                 r = subprocess.run([exe] + cmd[1:], capture_output=True, text=True, timeout=600, creationflags=CREATE_NO_WINDOW,
                                    shell=exe.lower().endswith((".cmd", ".bat")), env={**os.environ, **t.get("env", {}), **extra})
                 if r.returncode != 0:
-                    out = (r.stderr or r.stdout or f"codice {r.returncode}").strip()
+                    out = (r.stderr or r.stdout or f"exit code {r.returncode}").strip()
                     errors.append(t["busy_hint"] if t.get("busy_hint") and "lock" in out.lower() else out[:300])
             if errors:
                 raise RuntimeError(" · ".join(dict.fromkeys(errors)))
@@ -230,25 +230,25 @@ class Cleaner:
             docker = _which("docker")
             info = subprocess.run([docker, "info"], capture_output=True, timeout=30, creationflags=CREATE_NO_WINDOW)
             if info.returncode != 0:
-                return "Docker non è in esecuzione: avvia Docker Desktop e riprova."
+                return "Docker is not running: start Docker Desktop and try again."
             for args in (["image", "prune", "-a", "-f"], ["builder", "prune", "-a", "-f"]):
                 subprocess.run([docker] + args, capture_output=True, timeout=1800, creationflags=CREATE_NO_WINDOW)
-            return "Per recuperare lo spazio su disco usa poi «Docker: compatta il disco virtuale»."
+            return "To reclaim the disk space, use “Docker: compact the virtual disk” afterwards."
         if kind == "recycle":
-            ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x1 | 0x2 | 0x4)  # senza conferma, avanzamento, suono
+            ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x1 | 0x2 | 0x4)  # no confirmation, no progress, no sound
             return ""
         if kind in ("ps", "vhd"):
-            raise RuntimeError("da eseguire in gruppo")
+            raise RuntimeError("must be run as a group")
         return ""
 
     def clean(self, ids):
         chosen = [t for t in TARGETS if t["id"] in ids and t["clean"] != "open"]
         busy = [n for t in chosen for n in _running(t.get("close", []))]
         if busy:
-            return {"ok": False, "msg": "Chiudi prima: " + ", ".join(sorted(set(busy)))}
+            return {"ok": False, "msg": "Close first: " + ", ".join(sorted(set(busy)))}
         with self.lock:
             if self.busy:
-                return {"ok": False, "msg": "Una pulizia è già in corso."}
+                return {"ok": False, "msg": "A cleanup is already running."}
             self.busy = [t["id"] for t in chosen]
         try:
             before = {t["id"]: self.sizes.get(t["id"]) or 0 for t in chosen}
@@ -270,10 +270,10 @@ class Cleaner:
                     res = runner.run("\n".join(body), {"vhd": os.path.join(LOCAL, r"Docker\wsl\disk\docker_data.vhdx")},
                                      admin=any(t.get("admin") for t in ps_items), timeout=3600)
                     for i, t in enumerate(ps_items):
-                        v = res.get(f"t{i}", "nessun risultato")
+                        v = res.get(f"t{i}", "no result")
                         results[t["id"]] = (v == "ok", "" if v == "ok" else v)
                 except runner.RunError as e:
-                    msg = "Autorizzazione negata: servono i permessi di amministratore." if str(e) == "cancelled" else str(e)
+                    msg = "Permission denied: administrator rights are required." if str(e) == "cancelled" else str(e)
                     for t in ps_items:
                         results[t["id"]] = (False, msg)
             self.scan()
@@ -282,7 +282,7 @@ class Cleaner:
                 ok, msg = results.get(t["id"], (False, "?"))
                 freed = max(0, before[t["id"]] - (self.sizes.get(t["id"]) or 0))
                 freed_total += freed
-                journal.add("cleanup", f"Pulizia: {t['title']}", f"Liberati {freed / 2**20:.0f} MB" + (f" · {msg}" if msg else ""),
+                journal.add("cleanup", f"Cleanup: {t['title']}", f"Freed {freed / 2**20:.0f} MB" + (f" · {msg}" if msg else ""),
                             before=before[t["id"]], after=self.sizes.get(t["id"]), ok=ok, message=msg)
                 out.append({"id": t["id"], "title": t["title"], "ok": ok, "msg": msg, "freed": freed})
             return {"ok": all(o["ok"] for o in out), "results": out, "freed": freed_total}
@@ -298,7 +298,7 @@ class Cleaner:
         return False
 
 
-# Compattazione del disco virtuale di Docker: chiude Docker Desktop e WSL, poi Optimize-VHD (Hyper-V) o diskpart
+# Compacting the Docker virtual disk: closes Docker Desktop and WSL, then Optimize-VHD (Hyper-V) or diskpart
 _VHD_PS = r"""
 Get-Process 'Docker Desktop', 'com.docker.backend', 'com.docker.build' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep 3; wsl.exe --shutdown; Start-Sleep 5
@@ -314,6 +314,6 @@ if __name__ == "__main__":
     t = time.time()
     cleaner.scan()
     st = cleaner.state()
-    print(f"{time.time() - t:.1f} s · totale {st['total'] / 2**30:.1f} GB")
+    print(f"{time.time() - t:.1f} s · total {st['total'] / 2**30:.1f} GB")
     for i in st["items"]:
         print(f"  {i['group']:20} {i['title']:48} {('%.2f GB' % (i['size'] / 2**30)) if i['size'] is not None else '—':>10}  {'admin' if i['admin'] else ''}")

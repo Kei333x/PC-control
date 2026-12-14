@@ -1,10 +1,10 @@
-"""Rete: velocità in tempo reale, test di stabilità della connessione e confronto dei server DNS.
+"""Network: real-time speed, connection stability test and DNS server comparison.
 
-Tutto passa dalle API di Windows (IcmpSendEcho, GetBestRoute, GetNetworkParams) e da semplici
-query UDP: non servono permessi di amministratore. Il traffico generato da un test completo è di
-circa 10-15 KB in tutto, quindi si può usare anche su connessioni lente o a consumo.
+Everything goes through Windows APIs (IcmpSendEcho, GetBestRoute, GetNetworkParams) and simple
+UDP queries: no administrator rights are needed. A full test generates about
+10-15 KB of traffic in total, so it is safe to use on slow or metered connections.
 
-Avvio da solo (stampa il rapporto in console):  python network.py
+Run on its own (prints the report to the console):  python network.py
 """
 import ctypes
 import random
@@ -17,7 +17,7 @@ from ctypes import wintypes
 
 import psutil
 
-# ---------------------------------------------------------------- API di Windows
+# ---------------------------------------------------------------- Windows APIs
 
 _iphlp = ctypes.WinDLL("iphlpapi")
 _iphlp.IcmpCreateFile.restype = wintypes.HANDLE
@@ -60,7 +60,7 @@ def _ip_to_dword(ip):
 
 
 def ping(ip, timeout_ms=1500, size=32, handle=None):
-    """Un singolo ping ICMP. Restituisce il tempo in ms (float) oppure None se non risponde."""
+    """A single ICMP ping. Returns the time in ms (float), or None if there is no reply."""
     h = handle or _iphlp.IcmpCreateFile()
     if not h or h == ctypes.c_void_p(-1).value:
         return None
@@ -79,8 +79,8 @@ def ping(ip, timeout_ms=1500, size=32, handle=None):
 
 
 def gateway():
-    """Indirizzo del router (primo salto verso internet)."""
-    row = (wintypes.DWORD * 14)()  # MIB_IPFORWARDROW: il NextHop è il quarto campo
+    """Router address (first hop towards the internet)."""
+    row = (wintypes.DWORD * 14)()  # MIB_IPFORWARDROW: NextHop is the fourth field
     try:
         if _iphlp.GetBestRoute(_ip_to_dword("8.8.8.8"), 0, row) == 0 and row[3]:
             return socket.inet_ntoa(struct.pack("=I", row[3]))
@@ -90,7 +90,7 @@ def gateway():
 
 
 def system_dns():
-    """Server DNS configurati in Windows, nell'ordine in cui vengono usati."""
+    """DNS servers configured in Windows, in the order they are used."""
     size = wintypes.ULONG(0)
     _iphlp.GetNetworkParams(None, ctypes.byref(size))
     if not size.value:
@@ -110,13 +110,13 @@ def system_dns():
     return out
 
 
-# ---------------------------------------------------------------- velocità in tempo reale
+# ---------------------------------------------------------------- real-time speed
 
-_prev = None  # (tempo, {nic: counters})
+_prev = None  # (time, {nic: counters})
 
 
 def main_interface():
-    """La scheda di rete attiva che ha trasferito più dati (esclude loopback e schede virtuali spente)."""
+    """The active network adapter that has transferred the most data (excludes loopback and disabled virtual adapters)."""
     stats = psutil.net_if_stats()
     counters = psutil.net_io_counters(pernic=True)
     best, best_bytes = None, -1
@@ -130,7 +130,7 @@ def main_interface():
 
 
 def live_rates():
-    """Velocità attuale di download/upload (byte/s) della scheda principale. Da chiamare a intervalli regolari."""
+    """Current download/upload speed (bytes/s) of the main adapter. Call at regular intervals."""
     global _prev
     now = time.time()
     counters = psutil.net_io_counters(pernic=True)
@@ -138,7 +138,7 @@ def live_rates():
     out = {"iface": nic or "", "speed": 0, "rx": 0.0, "tx": 0.0, "up": bool(nic)}
     if nic:
         st = psutil.net_if_stats().get(nic)
-        out["speed"] = st.speed if st else 0  # Mbit/s del collegamento
+        out["speed"] = st.speed if st else 0  # link speed in Mbit/s
         c = counters.get(nic)
         if c and _prev and nic in _prev[1] and now > _prev[0]:
             p, dt = _prev[1][nic], now - _prev[0]
@@ -148,7 +148,7 @@ def live_rates():
     return out
 
 
-# ---------------------------------------------------------------- test di stabilità
+# ---------------------------------------------------------------- stability test
 
 PING_TARGETS = [("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8")]
 
@@ -164,11 +164,11 @@ def _series_stats(values, total):
 
 
 def stability_test(pings=20, interval=0.2):
-    """Ping intervallati al router e a due server pubblici. Circa 60 pacchetti da 60 byte: ~4 KB."""
+    """Spaced pings to the router and two public servers. About 60 packets of 60 bytes: ~4 KB."""
     targets = []
     gw = gateway()
     if gw:
-        targets.append(("Router di casa", gw))
+        targets.append(("Home router", gw))
     targets += PING_TARGETS
     h = _iphlp.IcmpCreateFile()
     results = {ip: [] for _, ip in targets}
@@ -195,7 +195,7 @@ def adapter_info():
             "rx_total": c.bytes_recv if c else 0, "tx_total": c.bytes_sent if c else 0}
 
 
-# ---------------------------------------------------------------- confronto DNS
+# ---------------------------------------------------------------- DNS comparison
 
 PUBLIC_DNS = [("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8"), ("Quad9", "9.9.9.9"),
               ("OpenDNS", "208.67.222.222"), ("AdGuard DNS", "94.140.14.14")]
@@ -206,7 +206,7 @@ DNS_NAMES = ["wikipedia.org", "github.com", "microsoft.com", "repubblica.it",
 
 
 def dns_query(server, name, timeout=2.0):
-    """Una query DNS 'A' in UDP verso un server preciso. Restituisce il tempo in ms oppure None."""
+    """A single DNS 'A' query over UDP to a specific server. Returns the time in ms, or None."""
     qid = random.randrange(65536)
     qname = b"".join(bytes([len(part)]) + part.encode() for part in name.split(".")) + b"\x00"
     pkt = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + qname + struct.pack(">HH", 1, 1)
@@ -229,9 +229,9 @@ def dns_query(server, name, timeout=2.0):
 
 
 def dns_test():
-    """Interroga i DNS di sistema e i principali DNS pubblici sugli stessi nomi. Circa 50 query: ~6 KB."""
+    """Queries the system DNS and the main public DNS servers for the same names. About 50 queries: ~6 KB."""
     current = [ip for ip in system_dns() if ":" not in ip]
-    servers = [("DNS attuale" + (f" ({DNS_NAMES_BY_IP[ip]})" if ip in DNS_NAMES_BY_IP else ""), ip) for ip in current]
+    servers = [("Current DNS" + (f" ({DNS_NAMES_BY_IP[ip]})" if ip in DNS_NAMES_BY_IP else ""), ip) for ip in current]
     servers += [(label, ip) for label, ip in PUBLIC_DNS if ip not in current]
     out = []
     for label, ip in servers:
@@ -240,7 +240,7 @@ def dns_test():
             t = dns_query(ip, name)
             if t is None:
                 failures += 1
-                if failures >= 2 and not times:  # non raggiungibile: inutile insistere
+                if failures >= 2 and not times:  # unreachable: no point in retrying
                     break
             else:
                 times.append(t)
@@ -255,49 +255,49 @@ def dns_test():
     return out, current
 
 
-# ---------------------------------------------------------------- rapporto completo
+# ---------------------------------------------------------------- full report
 
 def _stability_verdict(rows):
-    internet = [r for r in rows if r["label"] != "Router di casa" and r["avg"] is not None]
-    home = next((r for r in rows if r["label"] == "Router di casa"), None)
+    internet = [r for r in rows if r["label"] != "Home router" and r["avg"] is not None]
+    home = next((r for r in rows if r["label"] == "Home router"), None)
     if not internet:
-        return "bad", "Nessun server internet risponde: la connessione sembra assente."
+        return "bad", "No internet server is responding: the connection appears to be down."
     lost = sum(r["lost"] for r in internet)
     sent = sum(r["sent"] for r in internet)
     jitter = max(r["jitter"] for r in internet)
     avg = min(r["avg"] for r in internet)
     loss_pct = lost / sent * 100 if sent else 0
     if home and home["avg"] is not None and (home["lost"] or home["jitter"] > 5):
-        return "warn", (f"Il problema è dentro casa: già verso il router si perdono pacchetti o la latenza oscilla "
-                        f"(jitter {home['jitter']} ms). Controlla il cavo, oppure il Wi-Fi se lo stai usando.")
+        return "warn", (f"The problem is inside your home network: packets are already being lost, or latency fluctuates, on the way to the router "
+                        f"(jitter {home['jitter']} ms). Check the cable, or the Wi-Fi if you are using it.")
     if loss_pct == 0 and jitter < 5:
-        return "ok", f"Connessione stabile: nessun pacchetto perso, latenza {avg} ms praticamente costante (jitter {jitter} ms)."
+        return "ok", f"Stable connection: no packets lost, latency of {avg} ms is practically constant (jitter {jitter} ms)."
     if loss_pct <= 2 and jitter < 15:
-        return "warn", (f"Connessione buona ma con qualche oscillazione: {lost} pacchetti persi su {sent}, jitter {jitter} ms. "
-                        "Normale sotto carico (download, streaming in corso); se succede a rete scarica, segnalalo all'operatore.")
-    return "bad", (f"Connessione instabile: {loss_pct:.0f}% di pacchetti persi e jitter {jitter} ms. "
-                   "Nei giochi si traduce in scatti e disconnessioni. Prova prima a cambiare cavo o porta del router.")
+        return "warn", (f"Good connection with some fluctuation: {lost} of {sent} packets lost, jitter {jitter} ms. "
+                        "This is normal under load (downloads or streaming in progress); if it happens on an idle network, report it to your provider.")
+    return "bad", (f"Unstable connection: {loss_pct:.0f}% of packets lost and jitter of {jitter} ms. "
+                   "In games this shows up as stuttering and disconnections. Try changing the cable or the router port first.")
 
 
 def _dns_verdict(rows, current):
     ranked = sorted((r for r in rows if r.get("rank")), key=lambda r: r["rank"])
     if not ranked:
-        return "bad", "Nessun server DNS ha risposto: senza DNS i siti non si aprono per nome."
+        return "bad", "No DNS server responded: without DNS, websites cannot be opened by name."
     best = ranked[0]
     cur = next((r for r in ranked if r["current"]), None)
     if cur is None:
         cur_row = next((r for r in rows if r["current"]), None)
         if cur_row and cur_row["avg"] is None:
-            return "bad", (f"Il DNS attuale ({cur_row['ip']}) non risponde alle query dirette. Se usi un filtro come AdGuard "
-                           f"o Pi-hole è normale; altrimenti conviene passare a {best['label']} ({best['ip']}).")
-        return "info", f"Il più veloce da qui è {best['label']} ({best['ip']}), {best['avg']} ms in media."
+            return "bad", (f"The current DNS ({cur_row['ip']}) does not respond to direct queries. If you use a filter such as AdGuard "
+                           f"or Pi-hole this is normal; otherwise it is worth switching to {best['label']} ({best['ip']}).")
+        return "info", f"The fastest from here is {best['label']} ({best['ip']}), {best['avg']} ms on average."
     if cur["ip"] == best["ip"] or cur["avg"] - best["avg"] <= 5:
-        return "ok", (f"Il DNS attuale ({cur['ip']}) va già bene: {cur['avg']} ms in media, "
-                      f"{'il più veloce' if cur['ip'] == best['ip'] else f'a soli {cur['avg'] - best['avg']:.0f} ms dal migliore'}. "
-                      "Cambiarlo non porterebbe differenze percepibili.")
-    return "info", (f"{best['label']} ({best['ip']}) risponde in {best['avg']} ms contro i {cur['avg']} ms del DNS attuale. "
-                    f"Il guadagno di {cur['avg'] - best['avg']:.0f} ms vale solo alla prima apertura di ogni sito: "
-                    "percepibile se superiore a 30-40 ms, altrimenti trascurabile.")
+        return "ok", (f"The current DNS ({cur['ip']}) is already fine: {cur['avg']} ms on average, "
+                      f"{'the fastest' if cur['ip'] == best['ip'] else f'only {cur['avg'] - best['avg']:.0f} ms behind the best'}. "
+                      "Changing it would make no noticeable difference.")
+    return "info", (f"{best['label']} ({best['ip']}) responds in {best['avg']} ms versus {cur['avg']} ms for the current DNS. "
+                    f"The gain of {cur['avg'] - best['avg']:.0f} ms only applies the first time each site is opened: "
+                    "noticeable if above 30-40 ms, otherwise negligible.")
 
 
 def run_test(pings=20):
@@ -313,10 +313,10 @@ def run_test(pings=20):
         "dns": dns_rows, "dns_current": current, "dns_verdict": [lvl_d, txt_d],
         "traffic_kb": round((pings * len(stability) * 60 + sum(r["ok"] + r["failed"] for r in dns_rows) * 120) / 1024, 1),
         "notes": [
-            "Il jitter è quanto varia la latenza tra un pacchetto e l'altro: sotto 5 ms è ottimo, sopra 15-20 ms si sente nei giochi e nelle chiamate.",
-            "Le query DNS sono in chiaro (UDP 53): i tempi con DNS cifrato (DoH/DoT) sono di solito 3-10 ms più alti.",
-            "I tempi DNS dipendono anche da cosa il server ha già in cache: ripeti il test per confermare le differenze.",
-            "Se AdGuard, Pi-hole o una VPN intercettano il DNS, i risultati riflettono quel passaggio in più.",
+            "Jitter is how much latency varies from one packet to the next: under 5 ms is excellent, above 15-20 ms you will notice it in games and calls.",
+            "DNS queries are sent in the clear (UDP 53): times with encrypted DNS (DoH/DoT) are usually 3-10 ms higher.",
+            "DNS times also depend on what the server already has cached: repeat the test to confirm any differences.",
+            "If AdGuard, Pi-hole or a VPN intercepts DNS, the results reflect that extra step.",
         ],
     }
 
@@ -327,25 +327,25 @@ def _fmt(v, unit=" ms"):
 
 def main():
     try:
-        sys.stdout.reconfigure(encoding="utf-8")  # la console di Windows usa cp1252 per default
+        sys.stdout.reconfigure(encoding="utf-8")  # the Windows console uses cp1252 by default
     except Exception:
         pass
-    print("Test di rete in corso (circa 10 secondi, traffico minimo)…\n")
+    print("Network test running (about 10 seconds, minimal traffic)…\n")
     r = run_test(int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 20)
     a = r["adapter"]
     if a:
-        print(f"Scheda: {a['iface']} · {a['speed']} Mbit/s · errori rx/tx {a['errin']}/{a['errout']} · scartati {a['dropin']}/{a['dropout']}\n")
-    print("STABILITÀ")
-    print(f"  {'Destinazione':<16}{'IP':<17}{'Persi':>7}{'Min':>9}{'Media':>9}{'Max':>9}{'Jitter':>9}")
+        print(f"Adapter: {a['iface']} · {a['speed']} Mbit/s · errors rx/tx {a['errin']}/{a['errout']} · dropped {a['dropin']}/{a['dropout']}\n")
+    print("STABILITY")
+    print(f"  {'Destination':<16}{'IP':<17}{'Lost':>7}{'Min':>9}{'Avg':>9}{'Max':>9}{'Jitter':>9}")
     for s in r["stability"]:
         print(f"  {s['label']:<16}{s['ip']:<17}{str(s['lost'])+'/'+str(s['sent']):>7}{_fmt(s['min']):>9}{_fmt(s['avg']):>9}{_fmt(s['max']):>9}{_fmt(s['jitter']):>9}")
     print(f"  → {r['stability_verdict'][1]}\n")
-    print("DNS (dal più veloce)")
-    print(f"  {'#':<3}{'Server':<26}{'IP':<17}{'Media':>9}{'Mediana':>9}{'Max':>9}{'Falliti':>9}")
+    print("DNS (fastest first)")
+    print(f"  {'#':<3}{'Server':<26}{'IP':<17}{'Avg':>9}{'Median':>9}{'Max':>9}{'Failed':>9}")
     for d in sorted(r["dns"], key=lambda x: (x.get("rank") is None, x.get("rank") or 0)):
         print(f"  {str(d.get('rank') or '–'):<3}{d['label']:<26}{d['ip']:<17}{_fmt(d['avg']):>9}{_fmt(d['median']):>9}{_fmt(d['max']):>9}{d['failed']:>9}")
     print(f"  → {r['dns_verdict'][1]}\n")
-    print(f"Durata {r['duration']} s · traffico generato circa {r['traffic_kb']} KB")
+    print(f"Duration {r['duration']} s · traffic generated about {r['traffic_kb']} KB")
     for n in r["notes"]:
         print(f"  · {n}")
 

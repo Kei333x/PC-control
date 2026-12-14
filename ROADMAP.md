@@ -1,57 +1,57 @@
 # Roadmap
 
-Idee e miglioramenti previsti, in ordine indicativo di priorità. Nessuna data è garantita.
+Planned ideas and improvements, in rough order of priority. No date is guaranteed.
 
-## Prossima versione (2.2)
+## Next version (2.2)
 
-- [ ] **Interfaccia bilingue** italiano/inglese con selettore di lingua (oggi è bilingue solo Crash Analyzer).
-- [ ] Crash Analyzer: confronto tra due report (prima e dopo un intervento).
-- [ ] **Temperature** di CPU e GPU, dove i sensori sono accessibili (es. tramite LibreHardwareMonitor, se presente), anche nei report di Crash Analyzer.
-- [ ] **Grafici storici** delle risorse: andamento di CPU, RAM, GPU e rete negli ultimi minuti, per il sistema e per il singolo processo.
-- [ ] **Traffico di rete per processo** (download/upload in KB/s), non solo l'elenco delle connessioni.
-- [ ] **Test di rete in background** a intervalli regolari, con storico di perdite e jitter per i problemi saltuari.
-- [ ] Test DNS anche su server cifrati (DoH/DoT) e in IPv6.
-- [ ] Ottimizzazione: controllo facoltativo, su richiesta, delle versioni più recenti dei driver video sui siti dei produttori.
-- [ ] Modalità gioco: attivazione automatica all'avvio di un gioco scelto.
+- [ ] **Interface translations** with a language selector (Italian first). Today the interface is English only; only Crash Analyzer reports are available in both Italian and English.
+- [ ] Crash Analyzer: comparison between two reports (before and after an intervention).
+- [ ] **Temperatures** of CPU and GPU, where the sensors are accessible (for example through LibreHardwareMonitor, if present), also in Crash Analyzer reports.
+- [ ] **Historical charts** of resources: CPU, RAM, GPU and network over the last few minutes, for the system and for a single process.
+- [ ] **Network traffic per process** (download/upload in KB/s), not just the list of connections.
+- [ ] **Background network test** at regular intervals, with a history of loss and jitter for intermittent problems.
+- [ ] DNS test on encrypted servers (DoH/DoT) and over IPv6 as well.
+- [ ] PC check-up: optional, on-request check of the latest graphics driver versions on the vendors' sites.
+- [ ] Game mode: automatic activation when a chosen game starts.
 
-## Versioni successive
+## Later versions
 
-- [ ] **Albero dei processi**: vista gerarchica padre → figli.
-- [ ] **Attività pianificate**: indicare se un processo è stato avviato da un'attività pianificata, ed elencarle nella scheda Ottimizzazione.
-- [ ] **Avvisi configurabili**: notifica quando un processo supera una soglia di CPU, RAM o GPU per troppo tempo.
-- [ ] **Esportazione** dell'istantanea dei processi, del controllo del PC e del diario in CSV o JSON.
-- [ ] **Azioni aggiuntive sui processi**: apri cartella del file, cambia priorità, sospendi/riprendi.
-- [ ] Aggiornamento automatico della sezione "Contesto" mentre il pannello di dettaglio è aperto.
-- [ ] Ampliamento continuo della base di conoscenza (`knowledge.py`).
-- [ ] Controllo facoltativo degli eseguibili sconosciuti su servizi di reputazione (es. hash su VirusTotal), solo su richiesta esplicita.
+- [ ] **Process tree**: hierarchical parent → child view.
+- [ ] **Scheduled tasks**: show whether a process was started by a scheduled task, and list them in the Optimization tab.
+- [ ] **Configurable alerts**: notification when a process exceeds a CPU, RAM or GPU threshold for too long.
+- [ ] **Export** of the process snapshot, the PC check-up and the journal to CSV or JSON.
+- [ ] **Additional process actions**: open file folder, change priority, suspend/resume.
+- [ ] Automatic refresh of the "Context" section while the detail panel is open.
+- [ ] Continuous expansion of the knowledge base (`knowledge.py`).
+- [ ] Optional check of unknown executables on reputation services (for example a hash lookup on VirusTotal), only on explicit request.
 
-## Miglioramenti tecnici
+## Technical improvements
 
-Dalla revisione del codice:
+From the code review:
 
-- [ ] **Sicurezza del server locale**: controllo dell'indirizzo anche sulle richieste di lettura, segreto di sessione, protezione dall'incorniciamento, azioni dell'Ottimizzazione scelte dal server e non dal browser.
-- [ ] **Reversibilità garantita**: Diario che non si perde se un file è illeggibile, annullamento disponibile anche quando una modifica si ferma a metà, modalità gioco che ricorda le app chiuse anche dopo un'interruzione.
-- [ ] **Una sola istanza** del monitor: oggi un secondo avvio può far partire un secondo server.
-- [ ] **Eliminazioni più prudenti** nei «rimasti senza uso»: solo vere cartelle temporanee, ricontrollo del file prima di eliminare.
-- [ ] Crash Analyzer: sezioni PCIe, WHEA e WinDbg sempre visibili nella dashboard anche con una sola scheda video; errori di lettura del registro eventi segnalati invece che mostrati come «nessun evento».
-- [ ] **Uso da tastiera** e accessibilità della dashboard: tabella dei processi, schede, finestre di conferma, annunci di stato, contrasto.
-- [ ] Dashboard più leggera: nessun aggiornamento a scheda nascosta, tabella aggiornata solo dove cambia.
-- [ ] Test automatici per la classificazione dei processi, il controllo del PC e le azioni (applicazione e annullamento), con pytest e Pester.
+- [ ] **Local server security**: address check on read requests too, session secret, framing protection, PC check-up actions chosen by the server and not by the browser.
+- [ ] **Guaranteed reversibility**: a Journal that is not lost if a file is unreadable, undo available even when a change stops halfway, game mode that remembers the closed apps even after an interruption.
+- [ ] **Single instance** of the monitor: today a second start can launch a second server.
+- [ ] **More cautious deletions** in "Left unused": only real temporary folders, re-check of the file before deleting.
+- [ ] Crash Analyzer: PCIe, WHEA and WinDbg sections always visible in the dashboard even with a single graphics card; event log read errors reported instead of shown as "no events".
+- [ ] **Keyboard use** and accessibility of the dashboard: process table, tabs, confirmation dialogs, status announcements, contrast.
+- [ ] Lighter dashboard: no refresh while the tab is hidden, table updated only where it changes.
+- [ ] Automated tests for process classification, the PC check-up and the actions (apply and undo), with pytest and Pester.
 
-Altri:
+Other:
 
-- [ ] Eseguibile unico (es. con PyInstaller), avviabile senza installare Python.
-- [ ] Lettura dei contatori GPU che include subito i processi appena avviati.
-- [ ] Impostazioni persistenti (porta, intervallo di aggiornamento, colonne visibili).
-- [ ] Pulizia: leggere la posizione reale delle cache di npm, pip, Yarn e pnpm (oggi si misura la cartella predefinita; per uv è già così) ed età dei file temporanei valutata file per file e non sulla cartella che li contiene.
+- [ ] Single executable (for example with PyInstaller), runnable without installing Python.
+- [ ] GPU counter reading that includes newly started processes right away.
+- [ ] Persistent settings (port, refresh interval, visible columns).
+- [ ] Cleanup: read the real location of the npm, pip, Yarn and pnpm caches (today the default folder is measured; for uv this is already the case) and evaluate the age of temporary files file by file rather than by the folder that contains them.
 
-## Completato
+## Done
 
-- [x] Pulizia: **file più grandi sul disco** per categoria e gruppo "rimasti senza uso" eliminabile (2.1)
-- [x] Scheda **Ottimizzazione** con correzioni reversibili, **Pulizia** guidata, **modalità gioco**, **benchmark** prima/dopo, **Diario** con annullamento, **storico** della sentinella, **icona nell'area di notifica** con notifiche e **avvio automatico** (2.0)
-- [x] Crash Analyzer integrato, bilingue, con sentinella degli eventi critici e scheda "Salute del sistema" (1.3)
-- [x] Velocità di rete in tempo reale, test di stabilità della connessione e confronto dei server DNS (1.2)
-- [x] Icone delle app (1.1)
-- [x] Uso della GPU per processo e totale (1.1)
-- [x] Descrizioni approfondite per i processi sconosciuti e sezione "Contesto" (1.1)
-- [x] Dashboard di base con descrizioni, risorse e servizi (1.0)
+- [x] Cleanup: **large files** on disk by category and a deletable "left unused" group (2.1)
+- [x] **Optimization** tab (PC check-up) with reversible fixes, **guided cleanup**, **game mode**, before/after **benchmark**, **Journal** with undo, sentinel **history**, **notification-area icon** with notifications and **automatic startup** (2.0)
+- [x] Integrated Crash Analyzer, bilingual, with a sentinel for critical events and the "System health" tab (1.3)
+- [x] Live network speed, connection stability test and DNS server comparison (1.2)
+- [x] App icons (1.1)
+- [x] GPU usage per process and in total (1.1)
+- [x] In-depth descriptions for unknown processes and the "Context" section (1.1)
+- [x] Basic dashboard with descriptions, resources and services (1.0)

@@ -1,4 +1,4 @@
-"""Uso della GPU per processo tramite i contatori di prestazioni di Windows (gli stessi di Gestione attività)."""
+"""GPU usage per process, read from the Windows performance counters (the same ones Task Manager uses)."""
 import ctypes
 import re
 from ctypes import wintypes
@@ -71,18 +71,18 @@ class GpuMonitor:
                 if items[i].FmtValue.CStatus in (0, 1)]
 
     def sample(self):
-        """Ritorna (per_pid, totale). per_pid: {pid: {"gpu": %, "engine": tipo, "dedicated": B, "shared": B}}"""
+        """Returns (per_pid, total). per_pid: {pid: {"gpu": %, "engine": type, "dedicated": B, "shared": B}}"""
         if not self.ok:
             return {}, {"gpu": 0, "engines": {}}
-        # I contatori con * includono nuovi processi solo se la query viene ricreata: lo facciamo ogni ~30 s
+        # Counters with * only include new processes if the query is recreated: we do it every ~30 s
         self.samples += 1
         if self.samples % 15 == 0:
             self._open()
         if _pdh.PdhCollectQueryData(self.query) != 0:
             return {}, {"gpu": 0, "engines": {}}
 
-        per_eng = {}   # pid -> {engtype: somma}
-        totals = {}    # (luid+engine instance) -> somma, per il totale della GPU
+        per_eng = {}   # pid -> {engtype: sum}
+        totals = {}    # (luid+engine instance) -> sum, for the GPU total
         for name, val in self._array(self.counters["util"]):
             m, e = _PID_RE.search(name), _ENG_RE.search(name)
             if not m or not e:
@@ -114,13 +114,13 @@ class GpuMonitor:
 
 
 ENGINE_NAMES = {
-    "3D": "3D (grafica, giochi, interfaccia, browser)",
-    "VideoDecode": "Decodifica video (riproduzione video)",
-    "VideoEncode": "Codifica video (registrazione, streaming, videochiamate)",
-    "Copy": "Copia (trasferimento dati in memoria video)",
-    "Compute_0": "Calcolo (AI, elaborazione)",
-    "Compute_1": "Calcolo (AI, elaborazione)",
-    "Compute": "Calcolo (AI, elaborazione)",
-    "Cuda": "CUDA (calcolo NVIDIA)",
-    "VideoProcessing": "Elaborazione video",
+    "3D": "3D (graphics, games, interface, browser)",
+    "VideoDecode": "Video decode (video playback)",
+    "VideoEncode": "Video encode (recording, streaming, video calls)",
+    "Copy": "Copy (data transfers to video memory)",
+    "Compute_0": "Compute (AI, processing)",
+    "Compute_1": "Compute (AI, processing)",
+    "Compute": "Compute (AI, processing)",
+    "Cuda": "CUDA (NVIDIA compute)",
+    "VideoProcessing": "Video processing",
 }

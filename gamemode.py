@@ -1,8 +1,8 @@
-"""Modalità gioco: con un clic chiude le app scelte, ferma Docker e WSL e libera RAM e CPU; al ritorno riapre tutto.
+"""Game mode: with one click it closes the chosen apps, stops Docker and WSL and frees RAM and CPU; when you are done it reopens everything.
 
-Le app vengono chiuse con una richiesta normale (come il pulsante X); solo se l'opzione "forza" è attiva quelle
-che non rispondono entro qualche secondo vengono terminate. Lo stato sta in data\\gamemode.json, così la
-riapertura funziona anche dopo un riavvio del monitor.
+Apps are closed with a normal request (like the X button); only when the "force" option is on are the ones
+that do not respond within a few seconds terminated. The state lives in data\\gamemode.json, so
+reopening works even after the monitor restarts.
 """
 import json
 import os
@@ -21,7 +21,7 @@ SETTINGS = os.path.join(DATA, "settings.json")
 CREATE_NO_WINDOW = 0x08000000
 DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
-# Programmi che non vanno mai proposti né chiusi
+# Programs that must never be suggested or closed
 PROTECTED = {"explorer.exe", "dwm.exe", "csrss.exe", "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe", "system",
              "python.exe", "pythonw.exe", "nvcontainer.exe", "nvdisplay.container.exe", "audiodg.exe", "msmpeng.exe",
              "searchhost.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "textinputhost.exe", "ctfmon.exe",
@@ -65,11 +65,11 @@ def state():
 
 
 def candidates(processes):
-    """Programmi in esecuzione che si possono chiudere, raggruppati per nome, dal più pesante."""
+    """Running programs that can be closed, grouped by name, heaviest first."""
     groups = {}
     for p in processes:
         name = p.get("name") or ""
-        if not name or name.lower() in PROTECTED or p.get("category") not in ("App", "Sviluppo", "Altro") or p.get("closable") == "no":
+        if not name or name.lower() in PROTECTED or p.get("category") not in ("App", "Development", "Other") or p.get("closable") == "no":
             continue
         g = groups.setdefault(name.lower(), {"name": name, "mem": 0, "cpu": 0.0, "count": 0, "desc": p.get("file_desc") or p.get("product") or ""})
         g["mem"] += p.get("mem") or 0
@@ -86,7 +86,7 @@ def _procs(name):
 
 def _main_exe(procs):
     names = {p.pid: (p.info["name"] or "").lower() for p in procs}
-    for p in procs:  # il processo principale è quello il cui padre non ha lo stesso nome
+    for p in procs:  # the main process is the one whose parent does not have the same name
         if names.get(p.info["ppid"]) != (p.info["name"] or "").lower() and p.info["exe"]:
             return p.info["exe"]
     return next((p.info["exe"] for p in procs if p.info["exe"]), None)
@@ -95,18 +95,18 @@ def _main_exe(procs):
 def _close(name, force):
     procs = _procs(name)
     if not procs:
-        return None, "non in esecuzione"
+        return None, "not running"
     exe = _main_exe(procs)
     subprocess.run(["taskkill", "/IM", name], capture_output=True, creationflags=CREATE_NO_WINDOW)
     for _ in range(16):
         time.sleep(0.5)
         if not _procs(name):
-            return exe, "chiuso"
+            return exe, "closed"
     if force:
         subprocess.run(["taskkill", "/F", "/T", "/IM", name], capture_output=True, creationflags=CREATE_NO_WINDOW)
         time.sleep(1)
-        return exe, "chiuso (forzato)" if not _procs(name) else "non si chiude"
-    return exe, "non ha risposto alla richiesta di chiusura"
+        return exe, "closed (forced)" if not _procs(name) else "will not close"
+    return exe, "did not respond to the close request"
 
 
 def _wsl_running():
@@ -123,14 +123,14 @@ _lock = threading.Lock()
 def activate():
     with _lock:
         if state().get("active"):
-            return {"ok": False, "msg": "La modalità gioco è già attiva."}
+            return {"ok": False, "msg": "Game mode is already on."}
         s = settings()
         mem_before = psutil.virtual_memory().available
         closed, report = [], []
         for name in s["apps"]:
             exe, res = _close(name, s["force"])
             report.append(f"{name}: {res}")
-            if exe and res.startswith("chiuso"):
+            if exe and res.startswith("closed"):
                 closed.append({"name": name, "exe": exe})
         docker_exe = None
         if s["docker"]:
@@ -138,25 +138,25 @@ def activate():
             if dp:
                 docker_exe = _main_exe(dp)
                 _close("Docker Desktop.exe", True)
-                report.append("Docker Desktop: chiuso")
+                report.append("Docker Desktop: closed")
         wsl = False
         if s["wsl"] and _wsl_running():
             subprocess.run(["wsl.exe", "--shutdown"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
             wsl = True
-            report.append("WSL: spento")
+            report.append("WSL: shut down")
         time.sleep(2)
         freed = max(0, psutil.virtual_memory().available - mem_before)
         st = {"active": True, "ts": time.time(), "closed": closed, "docker": docker_exe, "wsl": wsl, "freed": freed, "report": report}
         _write(STATE, st)
-        journal.add("gamemode", "Modalità gioco attivata", f"RAM liberata {freed / 2**30:.1f} GB · " + "; ".join(report))
-        return {"ok": True, "msg": f"RAM liberata: {freed / 2**30:.1f} GB", "report": report, "freed": freed}
+        journal.add("gamemode", "Game mode enabled", f"RAM freed {freed / 2**30:.1f} GB · " + "; ".join(report))
+        return {"ok": True, "msg": f"RAM freed: {freed / 2**30:.1f} GB", "report": report, "freed": freed}
 
 
 def deactivate():
     with _lock:
         st = state()
         if not st.get("active"):
-            return {"ok": False, "msg": "La modalità gioco non è attiva."}
+            return {"ok": False, "msg": "Game mode is not on."}
         reopened = []
         for c in st.get("closed", []):
             if c.get("exe") and os.path.isfile(c["exe"]) and not _procs(c["name"]):
@@ -169,5 +169,5 @@ def deactivate():
             subprocess.Popen([st["docker"]], creationflags=DETACHED, close_fds=True)
             reopened.append("Docker Desktop")
         _write(STATE, {"active": False, "last": st.get("ts")})
-        journal.add("gamemode", "Modalità gioco disattivata", "Riaperti: " + (", ".join(reopened) or "nessuno"))
-        return {"ok": True, "msg": "Riaperti: " + (", ".join(reopened) or "nessun programma"), "reopened": reopened}
+        journal.add("gamemode", "Game mode disabled", "Reopened: " + (", ".join(reopened) or "none"))
+        return {"ok": True, "msg": "Reopened: " + (", ".join(reopened) or "no programs"), "reopened": reopened}

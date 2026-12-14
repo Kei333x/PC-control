@@ -1,8 +1,8 @@
 @echo off
 setlocal
 title Crash Analyzer
-rem Avvia crash_analyzer.ps1 (nella stessa cartella) con i permessi di amministratore e il menu interattivo.
-rem Per una copia da dare ad altri, in un solo file, usa: python build_standalone.py  (crea dist\CrashAnalyzer.bat)
+rem Runs crash_analyzer.ps1 (in the same folder) with administrator rights and the interactive menu.
+rem For a single-file copy to give to other people, use: python build_standalone.py  (creates dist\CrashAnalyzer.bat)
 set "CRASHBAT=%~f0"
 set "CRASHPS=%~dp0crash_analyzer.ps1"
 

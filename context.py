@@ -1,4 +1,4 @@
-"""Informazioni di contesto per capire cosa fa un processo anche quando non è nella base di conoscenza."""
+"""Context information to understand what a process does even when it is not in the knowledge base."""
 import base64
 import ctypes
 import json
@@ -12,7 +12,7 @@ from ctypes import wintypes
 
 CREATE_NO_WINDOW = 0x08000000
 
-# ---------------------------------------------------------------- finestre aperte
+# ---------------------------------------------------------------- open windows
 
 _user32 = ctypes.WinDLL("user32")
 _EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -27,7 +27,7 @@ GW_OWNER = 4
 
 
 def window_titles():
-    """pid -> elenco dei titoli delle finestre principali visibili."""
+    """pid -> list of titles of the visible top-level windows."""
     result = {}
 
     def cb(hwnd, _):
@@ -47,7 +47,7 @@ def window_titles():
     return result
 
 
-# ---------------------------------------------------------------- avvio automatico
+# ---------------------------------------------------------------- startup
 
 def _exe_from_command(cmd):
     cmd = os.path.expandvars(cmd.strip())
@@ -60,9 +60,9 @@ def _exe_from_command(cmd):
 def _run_keys():
     out = {}
     keys = [
-        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", "Registro (Run, solo il tuo utente)"),
-        (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run", "Registro (Run, tutti gli utenti)"),
-        (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "Registro (Run 32 bit, tutti gli utenti)"),
+        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", "Registry (Run, current user only)"),
+        (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run", "Registry (Run, all users)"),
+        (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "Registry (Run 32-bit, all users)"),
     ]
     for root, path, label in keys:
         try:
@@ -75,7 +75,7 @@ def _run_keys():
                         break
                     i += 1
                     if isinstance(val, str) and val:
-                        out[_exe_from_command(val).lower()] = f"{label}, voce \"{name}\""
+                        out[_exe_from_command(val).lower()] = f"{label}, entry \"{name}\""
         except OSError:
             pass
     return out
@@ -94,7 +94,7 @@ $g = Get-CimInstance Win32_VideoController | ForEach-Object { [pscustomobject]@{
 def _powershell(script, stdin=None, timeout=120):
     script = "[Console]::InputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + script
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
-    # Senza PSModulePath: se ereditato da PowerShell 7 impedisce a Windows PowerShell di caricare i moduli
+    # Without PSModulePath: if inherited from PowerShell 7 it prevents Windows PowerShell from loading its modules
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc], env=env,
                        input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -104,9 +104,9 @@ def _powershell(script, stdin=None, timeout=120):
 
 class Context:
     def __init__(self):
-        self.autostart = {}      # exe minuscolo -> descrizione della fonte
+        self.autostart = {}      # lowercase exe -> description of the source
         self.gpus = []           # [{name, ram}]
-        self.signatures = {}     # percorso -> {"status", "signer"}
+        self.signatures = {}     # path -> {"status", "signer"}
         self._pending = set()
         self._lock = threading.Lock()
         threading.Thread(target=self._startup_info, daemon=True).start()
@@ -119,7 +119,7 @@ class Context:
                 data = _powershell(_PS_STARTUP) or {}
                 for s in data.get("startup") or []:
                     if s.get("target"):
-                        auto[s["target"].lower()] = f"Cartella Esecuzione automatica, collegamento \"{s['name']}\""
+                        auto[s["target"].lower()] = f"Startup folder, shortcut \"{s['name']}\""
                 gpus = [g for g in (data.get("gpus") or []) if g.get("name")]
                 if gpus:
                     self.gpus = gpus
@@ -155,30 +155,30 @@ class Context:
                                                   "signer": m.group(1).strip('"') if m else ""}
             except Exception:
                 for p in batch:
-                    self.signatures[p] = {"status": "Sconosciuto", "signer": ""}
+                    self.signatures[p] = {"status": "Unknown", "signer": ""}
 
 
-# ---------------------------------------------------------------- ruolo dei sottoprocessi
+# ---------------------------------------------------------------- role of subprocesses
 
 _UTILITY = {
-    "network": "servizio di rete: gestisce tutte le connessioni Internet dell'app",
-    "storage": "servizio di archiviazione: legge e scrive cache, cookie e dati locali",
-    "audio": "servizio audio: riproduce e registra suoni",
-    "video_capture": "servizio di acquisizione video: gestisce la webcam",
-    "data_decoder": "decodificatore dati: interpreta in modo sicuro immagini, JSON e altri dati scaricati",
-    "cdm": "modulo DRM: decodifica contenuti protetti (Netflix, Spotify, ecc.)",
-    "media_foundation": "servizio multimediale: decodifica audio/video protetti",
-    "on_device_model": "modello AI locale del browser",
-    "printing": "servizio di stampa",
-    "unzipper": "servizio di decompressione file",
-    "proxy_resolver": "risolve le impostazioni del proxy",
-    "shell": "servizio che interagisce con Windows (icone, file, finestre di dialogo)",
-    "speech": "servizio di sintesi/riconoscimento vocale",
+    "network": "network service: handles all of the app's Internet connections",
+    "storage": "storage service: reads and writes cache, cookies and local data",
+    "audio": "audio service: plays and records sound",
+    "video_capture": "video capture service: handles the webcam",
+    "data_decoder": "data decoder: safely parses downloaded images, JSON and other data",
+    "cdm": "DRM module: decrypts protected content (Netflix, Spotify, etc.)",
+    "media_foundation": "media service: decodes protected audio/video",
+    "on_device_model": "the browser's local AI model",
+    "printing": "printing service",
+    "unzipper": "file decompression service",
+    "proxy_resolver": "resolves proxy settings",
+    "shell": "service that interacts with Windows (icons, files, dialog boxes)",
+    "speech": "speech synthesis/recognition service",
 }
 
 
 def process_role(cmdline):
-    """Interpreta la riga di comando dei programmi multiprocesso (Chrome, Edge, Electron, Firefox...)."""
+    """Interprets the command line of multi-process programs (Chrome, Edge, Electron, Firefox...)."""
     if not cmdline:
         return ""
     c = cmdline.lower()
@@ -187,49 +187,49 @@ def process_role(cmdline):
         t = m.group(1)
         if t == "renderer":
             if "--extension-process" in c:
-                return "Processo di un'estensione: esegue un componente aggiuntivo installato nel browser/app."
-            return "Processo di rendering: disegna e fa girare il contenuto di una scheda o di una finestra (HTML, JavaScript)."
+                return "Extension process: runs an add-on installed in the browser/app."
+            return "Renderer process: draws and runs the content of a tab or window (HTML, JavaScript)."
         if t == "gpu-process":
-            return "Processo GPU: gestisce l'accelerazione grafica tramite la scheda video."
+            return "GPU process: handles graphics acceleration through the graphics card."
         if t == "utility":
             sub = re.search(r"--utility-sub-type=([\w.]+)", c)
             sub = sub.group(1) if sub else ""
             for key, desc in _UTILITY.items():
                 if key in sub:
-                    return f"Processo di utilità — {desc}."
-            return "Processo di utilità: svolge un compito isolato per conto dell'app principale."
+                    return f"Utility process: {desc}."
+            return "Utility process: performs an isolated task on behalf of the main app."
         if t == "crashpad-handler":
-            return "Gestore dei crash: resta in attesa e raccoglie un rapporto se l'app si blocca."
+            return "Crash handler: waits idle and collects a report if the app crashes."
         if t in ("broker", "zygote"):
-            return "Processo di supporto della sandbox di sicurezza."
-        return f"Sottoprocesso di tipo \"{t}\" dell'app principale."
+            return "Support process for the security sandbox."
+        return f"Subprocess of type \"{t}\" of the main app."
     if "-contentproc" in c:
-        for key, desc in (("tab", "Processo di una scheda di Firefox."), ("gpu", "Processo GPU di Firefox."),
-                          ("socket", "Processo di rete di Firefox."), ("rdd", "Processo di decodifica media di Firefox."),
-                          ("utility", "Processo di utilità di Firefox.")):
+        for key, desc in (("tab", "Firefox tab process."), ("gpu", "Firefox GPU process."),
+                          ("socket", "Firefox network process."), ("rdd", "Firefox media decoding process."),
+                          ("utility", "Firefox utility process.")):
             if f" {key} " in f" {c} ":
                 return desc
-        return "Sottoprocesso di Firefox."
+        return "Firefox subprocess."
     if re.search(r"(^|\s)-k\s+\w+", c) and "svchost" in c:
         return ""
     if "--no-startup-window" in c or "--silent" in c or "/background" in c or "--background" in c:
-        return "Avviato in modalità background (senza finestra)."
+        return "Started in background mode (no window)."
     return ""
 
 
-# ---------------------------------------------------------------- indizi dal nome
+# ---------------------------------------------------------------- hints from the name
 
 NAME_HINTS = [
-    (r"crashpad|crashhandler|crash_?report|bugsplat|werfault", "Gestore dei crash: raccoglie un rapporto quando il programma si blocca. Consuma pochissimo e serve solo in caso di errori."),
-    (r"update|updater|upd(svc|ate)?\.exe$", "Servizio di aggiornamento: controlla periodicamente se esistono nuove versioni del programma e le installa."),
-    (r"tray|systray|notifier|notification", "Icona nell'area di notifica (vicino all'orologio): mostra avvisi e dà accesso rapido al programma."),
-    (r"helper", "Processo di supporto: svolge compiti secondari per conto del programma principale."),
-    (r"(service|svc|server|daemon|agent)\b|svc\.exe$|service\.exe$", "Servizio in background: lavora senza finestra per offrire funzioni al programma (sincronizzazione, controllo dispositivi, licenze...)."),
-    (r"host\.exe$", "Processo \"host\": carica ed esegue componenti (plugin, estensioni, integrazioni) per conto di un altro programma."),
-    (r"launcher", "Programma di avvio: apre l'applicazione principale e spesso ne gestisce aggiornamenti e account."),
-    (r"overlay", "Overlay: disegna elementi sopra giochi o altre app (FPS, notifiche, chat)."),
-    (r"native-?host|nativemessaging", "Ponte tra un'estensione del browser e un programma installato sul PC (Native Messaging)."),
-    (r"installer|setup|uninst", "Programma di installazione o disinstallazione."),
+    (r"crashpad|crashhandler|crash_?report|bugsplat|werfault", "Crash handler: collects a report when the program crashes. It uses almost no resources and only matters when errors occur."),
+    (r"update|updater|upd(svc|ate)?\.exe$", "Update service: periodically checks whether new versions of the program exist and installs them."),
+    (r"tray|systray|notifier|notification", "Notification area icon (next to the clock): shows alerts and gives quick access to the program."),
+    (r"helper", "Helper process: performs secondary tasks on behalf of the main program."),
+    (r"(service|svc|server|daemon|agent)\b|svc\.exe$|service\.exe$", "Background service: works without a window to provide functions to the program (sync, device control, licensing...)."),
+    (r"host\.exe$", "\"Host\" process: loads and runs components (plugins, extensions, integrations) on behalf of another program."),
+    (r"launcher", "Launcher: opens the main application and often manages its updates and accounts."),
+    (r"overlay", "Overlay: draws elements on top of games or other apps (FPS, notifications, chat)."),
+    (r"native-?host|nativemessaging", "Bridge between a browser extension and a program installed on the PC (Native Messaging)."),
+    (r"installer|setup|uninst", "Installer or uninstaller program."),
 ]
 
 

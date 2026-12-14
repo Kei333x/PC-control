@@ -1,7 +1,7 @@
-"""Esecuzione di script PowerShell, normali o con i permessi di amministratore (una sola richiesta UAC per gruppo).
+"""Runs PowerShell scripts, normally or with administrator rights (a single UAC prompt per group).
 
-Lo script riceve la variabile $Results (dizionario ordinato) e la variabile $In (parametri passati da Python);
-ciò che mette in $Results torna a Python come dizionario. Ogni blocco può gestire i propri errori.
+The script receives the $Results variable (ordered dictionary) and the $In variable (parameters passed from Python);
+whatever it puts in $Results comes back to Python as a dictionary. Each block can handle its own errors.
 """
 import json
 import os
@@ -33,9 +33,9 @@ class RunError(Exception):
 
 
 def run(body, params=None, admin=False, timeout=900):
-    """Esegue `body` (codice PowerShell) e restituisce $Results come dizionario.
-    Con admin=True compare la richiesta UAC (a meno che il monitor non sia già amministratore).
-    Solleva RunError("cancelled") se l'utente rifiuta l'autorizzazione."""
+    """Runs `body` (PowerShell code) and returns $Results as a dictionary.
+    With admin=True the UAC prompt appears (unless the monitor is already running as administrator).
+    Raises RunError("cancelled") if the user declines the prompt."""
     tmp = tempfile.gettempdir()
     tag = uuid.uuid4().hex[:10]
     script = os.path.join(tmp, f"mp-run-{tag}.ps1")
@@ -61,7 +61,7 @@ def run(body, params=None, admin=False, timeout=900):
                 txt = f.read().strip()
             res = json.loads(txt) if txt else {}
         except (OSError, ValueError):
-            raise RunError("Lo script non ha prodotto risultati.")
+            raise RunError("The script produced no results.")
         if isinstance(res, dict) and res.get("__error"):
             raise RunError(res["__error"])
         return res

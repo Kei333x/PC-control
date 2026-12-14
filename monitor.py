@@ -1,8 +1,8 @@
-"""Monitor Processi: server locale che espone i processi attivi a una dashboard web.
+"""PC-control: local server that exposes the running processes to a web dashboard.
 
-Avvio:  python monitor.py   ->  apre http://127.0.0.1:8765
-Funziona solo in locale (127.0.0.1): nessun dato esce dal PC.
-Dipendenze: vedi requirements.txt. Documentazione: README.md, CHANGELOG.md, ROADMAP.md.
+Start:  python monitor.py   ->  opens http://127.0.0.1:8765
+Runs locally only (127.0.0.1): no data leaves the PC.
+Dependencies: see requirements.txt. Documentation: README.md, CHANGELOG.md, ROADMAP.md.
 """
 import ctypes
 import json
@@ -49,7 +49,7 @@ _file_info_cache = {}
 
 
 def file_info(path):
-    """Legge descrizione, azienda, prodotto e versione dalle risorse dell'eseguibile."""
+    """Reads description, company, product and version from the executable's resources."""
     if not path:
         return {}
     if path in _file_info_cache:
@@ -81,7 +81,7 @@ def file_info(path):
     return info
 
 
-# ---------------------------------------------------------------- servizi
+# ---------------------------------------------------------------- services
 
 _services = {}  # pid -> [ {name, display, description} ]
 _services_lock = threading.Lock()
@@ -116,11 +116,11 @@ def refresh_services_forever():
         time.sleep(30)
 
 
-# ---------------------------------------------------------------- raccolta processi
+# ---------------------------------------------------------------- process collection
 
-_procs = {}     # pid -> psutil.Process (serve per misurare la CPU tra due letture)
+_procs = {}     # pid -> psutil.Process (needed to measure CPU between two readings)
 _io_prev = {}   # pid -> (t, read_bytes, write_bytes)
-_cmdlines = {}  # pid -> riga di comando (non cambia durante la vita del processo)
+_cmdlines = {}  # pid -> command line (does not change during the process lifetime)
 _gpu = GpuMonitor()
 _ctx = context.Context()
 _icon_cache = {}
@@ -140,59 +140,59 @@ def classify(name, exe):
                 category = cat
                 break
     if not category:
-        category = "Sistema" if not exe else "Altro"
+        category = "System" if not exe else "Other"
     warning = None
     if key in MUST_BE_SYSTEM32 and path and "/windows/system32/" not in path and "/windows/syswow64/" not in path:
-        warning = ("Questo nome appartiene a un processo di sistema ma l'eseguibile NON è in "
-                   "C:\\Windows\\System32: è un comportamento tipico dei malware. Fai una scansione antivirus.")
+        warning = ("This name belongs to a system process, but the executable is NOT in "
+                   "C:\\Windows\\System32: this is typical malware behavior. Run an antivirus scan.")
     return known, category, warning
 
 
 def location_hint(exe):
     path = (exe or "").lower().replace("\\", "/")
     if not path:
-        return "Percorso non accessibile (processo protetto o di sistema; avvia come amministratore per vederlo)."
+        return "Path not accessible (protected or system process; run as administrator to see it)."
     if "/windows/system32/" in path or "/windows/syswow64/" in path:
-        return "Componente di Windows (cartella di sistema)."
+        return "Windows component (system folder)."
     if "/windowsapps/" in path:
-        return "App installata dal Microsoft Store."
+        return "App installed from the Microsoft Store."
     if "/program files" in path:
-        return "Programma installato per tutti gli utenti."
+        return "Program installed for all users."
     if "/appdata/local/temp/" in path:
-        return "Eseguito dalla cartella temporanea: tipico di installer, ma da tenere d'occhio se resta attivo."
+        return "Running from the temporary folder: typical of installers, but keep an eye on it if it stays running."
     if "/appdata/" in path:
-        return "Programma installato solo per il tuo utente (cartella AppData)."
+        return "Program installed for your user only (AppData folder)."
     if "/windows/" in path:
-        return "Componente di Windows."
-    return "Posizione personalizzata."
+        return "Windows component."
+    return "Custom location."
 
 
-START_TYPES = {"automatic": "automatico all'accensione", "manual": "manuale (parte quando serve)",
-               "disabled": "disabilitato"}
+START_TYPES = {"automatic": "automatic (starts with Windows)", "manual": "manual (starts when needed)",
+               "disabled": "disabled"}
 
 
 def build_context(row, parent_name):
-    """Ricava fatti concreti sul processo e, se manca una descrizione scritta a mano, ne compone una."""
-    facts = []  # (livello, testo) con livello in ok / info / warn / bad
+    """Gathers concrete facts about the process and, if there is no hand-written description, composes one."""
+    facts = []  # (level, text) with level in ok / info / warn / bad
     exe = row.get("exe") or ""
     exe_l = exe.lower()
 
     if row["role"]:
         facts.append(("info", row["role"]))
     if row["windows"]:
-        titles = ", ".join(f"«{t}»" for t in row["windows"][:3])
-        facts.append(("info", f"Finestra aperta: {titles}" + (" e altre" if len(row["windows"]) > 3 else "")))
-    elif row["category"] != "Sistema":
-        facts.append(("info", "Lavora in background: non ha finestre visibili."))
+        titles = ", ".join(f"“{t}”" for t in row["windows"][:3])
+        facts.append(("info", f"Open window: {titles}" + (" and others" if len(row["windows"]) > 3 else "")))
+    elif row["category"] != "System":
+        facts.append(("info", "Runs in the background: it has no visible windows."))
     if parent_name:
-        facts.append(("info", f"Avviato da {parent_name} (PID {row['ppid']})."))
+        facts.append(("info", f"Started by {parent_name} (PID {row['ppid']})."))
 
     auto = _ctx.autostart.get(exe_l)
     if auto:
-        facts.append(("info", f"Si avvia automaticamente all'accensione — {auto}."))
+        facts.append(("info", f"Starts automatically with Windows — {auto}."))
     for s in row["services"]:
         if s.get("start"):
-            facts.append(("info", f"Servizio «{s['display']}» con avvio {START_TYPES.get(s['start'], s['start'])}."))
+            facts.append(("info", f"Service “{s['display']}”, startup type: {START_TYPES.get(s['start'], s['start'])}."))
             break
 
     sig = _ctx.signatures.get(exe) if exe else None
@@ -201,40 +201,40 @@ def build_context(row, parent_name):
     if sig:
         st = sig["status"]
         if st == "Valid":
-            facts.append(("ok", f"Firmato digitalmente da {sig['signer'] or 'un editore verificato'}: l'origine è verificata."))
+            facts.append(("ok", f"Digitally signed by {sig['signer'] or 'a verified publisher'}: its origin is verified."))
         elif st == "NotSigned":
             risky = "/appdata/" in exe_l.replace("\\", "/") or "/temp/" in exe_l.replace("\\", "/")
             facts.append(("warn" if risky else "info",
-                          "Non firmato digitalmente: non si può verificare chi l'ha prodotto."
-                          + (" Si trova nella cartella utente: assicurati di averlo installato tu." if risky else "")))
+                          "Not digitally signed: there is no way to verify who made it."
+                          + (" It is in your user folder: make sure you installed it yourself." if risky else "")))
         elif st in ("HashMismatch", "NotTrusted"):
-            facts.append(("bad", "Firma digitale NON valida: il file potrebbe essere stato modificato. Controllalo con l'antivirus."))
+            facts.append(("bad", "Digital signature NOT valid: the file may have been tampered with. Check it with your antivirus."))
 
     if row["gpu"] >= 1 and row["gpu_engine"]:
-        facts.append(("info", f"Sta usando la GPU per: {ENGINE_NAMES.get(row['gpu_engine'], row['gpu_engine'])}."))
+        facts.append(("info", f"Using the GPU for: {ENGINE_NAMES.get(row['gpu_engine'], row['gpu_engine'])}."))
 
     summary = ""
     if not row["explain"]:
         parts = []
         desc, prod, comp = row["file_desc"], row["product"], row["company"]
         if desc or prod:
-            s = f"«{desc or prod}»"
+            s = f"“{desc or prod}”"
             if prod and desc and prod.lower() != desc.lower():
-                s += f", parte di {prod}"
+                s += f", part of {prod}"
             if comp and comp.lower() not in ("unknown", desc.lower()):
-                s += f", prodotto da {comp}"
+                s += f", made by {comp}"
             parts.append(s + ".")
         hint = context.name_hint(row["name"])
         if hint and not row["role"]:
             parts.append(hint)
         if row["services"]:
             s = row["services"][0]
-            parts.append(f"Ospita il servizio di Windows «{s['display']}»"
+            parts.append(f"Hosts the Windows service “{s['display']}”"
                          + (f": {s['description']}" if s.get("description") else "."))
         if not parts and not exe:
-            parts.append("Windows non permette di leggere i dettagli di questo processo senza i permessi di amministratore.")
+            parts.append("Windows does not allow reading the details of this process without administrator rights.")
         if not parts:
-            parts.append("Il file non contiene una descrizione. Guarda il percorso e il processo che l'ha avviato per capire a quale programma appartiene.")
+            parts.append("The file has no description. Look at its path and at the process that started it to work out which program it belongs to.")
         summary = " ".join(parts)
     return facts, summary
 
@@ -256,7 +256,7 @@ def collect():
             proc = p
             _procs[pid] = proc
             try:
-                proc.cpu_percent(None)  # prima lettura: inizializza il contatore
+                proc.cpu_percent(None)  # first reading: initializes the counter
             except Exception:
                 pass
         row = {"pid": pid, "name": "?", "exe": "", "cpu": 0.0, "mem": 0, "private": 0, "threads": 0,
@@ -327,12 +327,12 @@ def collect():
         row["product"] = fi.get("product", "")
         row["version"] = fi.get("version", "")
         row["explain"] = known[1] if known else ""
-        row["closable"] = known[2] if known else ("sì" if category in ("App", "Sviluppo", "Altro") else "sconsigliato")
+        row["closable"] = known[2] if known else ("yes" if category in ("App", "Development", "Other") else "caution")
         row["warning"] = warning
         row["location"] = location_hint(row.get("exe"))
         with _services_lock:
             row["services"] = _services.get(pid, [])
-        if pid == 0:  # "System Idle Process" misura la CPU libera, non un consumo
+        if pid == 0:  # "System Idle Process" measures idle CPU, not usage
             row["cpu"] = 0.0
         g = gpu_by_pid.get(pid, {})
         row["gpu"] = g.get("gpu", 0.0)
@@ -386,24 +386,24 @@ def collect_forever():
     psutil.cpu_percent(None)
     while True:
         if (bench.bench.status or {}).get("state") == "running":
-            time.sleep(1)  # durante il benchmark il monitor non deve pesare sulla misura
+            time.sleep(1)  # during the benchmark the monitor must not weigh on the measurement
             continue
         try:
             snap = collect()
             with _snap_lock:
                 _snapshot.update(snap)
         except Exception as e:
-            print("Errore raccolta:", e, file=sys.stderr)
+            print("Collection error:", e, file=sys.stderr)
         time.sleep(2)
 
 
 def details(pid):
-    """Informazioni pesanti calcolate solo quando apri il dettaglio di un processo."""
+    """Expensive information, computed only when you open the details of a process."""
     d = {"pid": pid}
     try:
         p = psutil.Process(pid)
     except psutil.NoSuchProcess:
-        return {"error": "Il processo è terminato."}
+        return {"error": "The process has ended."}
     def safe(fn, default=None):
         try:
             return fn()
@@ -411,8 +411,8 @@ def details(pid):
             return default
     d["cmdline"] = " ".join(safe(p.cmdline, []) or [])
     d["cwd"] = safe(p.cwd, "")
-    d["priority"] = {32: "Normale", 64: "Bassa", 16384: "Inferiore al normale",
-                     32768: "Superiore al normale", 128: "Alta", 256: "Tempo reale"}.get(safe(p.nice, 0), str(safe(p.nice, "")))
+    d["priority"] = {32: "Normal", 64: "Low", 16384: "Below normal",
+                     32768: "Above normal", 128: "High", 256: "Realtime"}.get(safe(p.nice, 0), str(safe(p.nice, "")))
     parent = safe(p.parent)
     d["parent"] = {"pid": parent.pid, "name": safe(parent.name, "?")} if parent else None
     d["children"] = [{"pid": c.pid, "name": safe(c.name, "?")} for c in safe(p.children, []) or [] if c.pid != pid][:50]
@@ -434,20 +434,20 @@ def kill(pid):
         name = p.name()
         p.terminate()
         p.wait(3)
-        return {"ok": True, "message": f"{name} (PID {pid}) terminato."}
+        return {"ok": True, "message": f"{name} (PID {pid}) ended."}
     except psutil.TimeoutExpired:
-        return {"ok": True, "message": "Richiesta inviata, il processo sta terminando."}
+        return {"ok": True, "message": "Request sent, the process is shutting down."}
     except psutil.AccessDenied:
-        return {"ok": False, "message": "Accesso negato: serve avviare il monitor come amministratore."}
+        return {"ok": False, "message": "Access denied: the monitor needs to run as administrator."}
     except psutil.NoSuchProcess:
-        return {"ok": False, "message": "Il processo non esiste più."}
+        return {"ok": False, "message": "The process no longer exists."}
     except Exception as e:
         return {"ok": False, "message": str(e)}
 
 
-# ---------------------------------------------------------------- server HTTP
+# ---------------------------------------------------------------- HTTP server
 
-_net_lock = threading.Lock()  # un solo test di rete alla volta
+_net_lock = threading.Lock()  # only one network test at a time
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -473,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(_snapshot))
         elif url.path == "/api/icon":
             path = parse_qs(url.query).get("path", [""])[0]
-            if path not in _exe_paths:  # solo eseguibili di processi attivi
+            if path not in _exe_paths:  # only executables of running processes
                 return self._send(404, b"", "image/png")
             if path not in _icon_cache:
                 try:
@@ -555,11 +555,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
-        # Protezione: accetta solo richieste dalla dashboard stessa (Origin) e indirizzate a questo server (Host,
-        # contro il DNS rebinding). Le azioni modificano il sistema: nessun altro sito deve poterle chiamare.
+        # Protection: accept only requests coming from the dashboard itself (Origin) and addressed to this server (Host,
+        # against DNS rebinding). Actions change the system: no other site must be able to call them.
         origin = self.headers.get("Origin", "")
         if (origin and origin != f"http://{HOST}:{PORT}") or self.headers.get("Host", "") not in (f"{HOST}:{PORT}", f"localhost:{PORT}"):
-            return self._send(403, json.dumps({"ok": False, "message": "Origine non consentita"}))
+            return self._send(403, json.dumps({"ok": False, "message": "Origin not allowed"}))
         q = parse_qs(url.query)
         if url.path == "/api/audit/refresh":
             audit.auditor.refresh_async()
@@ -576,7 +576,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/journal/note":
             text = str(self._body().get("text", "")).strip()[:500]
             if not text:
-                return self._send(400, json.dumps({"ok": False, "msg": "Nota vuota."}))
+                return self._send(400, json.dumps({"ok": False, "msg": "Empty note."}))
             return self._send(200, json.dumps({"ok": True, "entry": journal.add("note", text)}))
         if url.path == "/api/journal/delete":
             return self._send(200, json.dumps({"ok": journal.delete(q.get("id", [""])[0])}))
@@ -620,7 +620,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/kill":
             pid = int(parse_qs(url.query).get("pid", ["0"])[0])
             if pid in (0, 4, os.getpid()):
-                return self._send(400, json.dumps({"ok": False, "message": "Processo non terminabile."}))
+                return self._send(400, json.dumps({"ok": False, "message": "This process cannot be ended."}))
             self._send(200, json.dumps(kill(pid)))
         elif url.path == "/api/health/run":
             q = parse_qs(url.query)
@@ -632,7 +632,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 days = 90
             if mode not in ("quick", "full") or lang not in ("it", "en") or windbg not in ("install", "skip"):
-                return self._send(400, json.dumps({"ok": False, "message": "Parametri non validi."}))
+                return self._send(400, json.dumps({"ok": False, "message": "Invalid parameters."}))
             self._send(200, json.dumps(health.analyzer.start(mode, lang, days, windbg)))
         elif url.path == "/api/health/cancel":
             self._send(200, json.dumps(health.analyzer.cancel()))
@@ -651,22 +651,22 @@ def main():
     threading.Thread(target=refresh_services_forever, daemon=True).start()
     threading.Thread(target=collect_forever, daemon=True).start()
     health.start_background()
-    # Controlli più pesanti preparati in anticipo, dopo l'avvio, così le schede si aprono subito
+    # Heavier checks prepared ahead of time, after startup, so the tabs open immediately
     threading.Timer(15, audit.auditor.refresh_async).start()
     threading.Timer(30, cleanup.cleaner.scan_async).start()
     try:
         server = ThreadingHTTPServer((HOST, PORT), Handler)
     except OSError:
-        # Già in esecuzione: apri solo il browser
+        # Already running: just open the browser
         if "--no-browser" not in sys.argv:
             webbrowser.open(f"http://{HOST}:{PORT}")
         return
-    print(f"Monitor Processi attivo su http://{HOST}:{PORT}  (Ctrl+C per chiudere)")
+    print(f"PC-control running at http://{HOST}:{PORT}  (Ctrl+C to quit)")
     if "--no-browser" not in sys.argv:
         threading.Timer(1.0, lambda: webbrowser.open(f"http://{HOST}:{PORT}")).start()
     icon = tray.Tray(f"http://{HOST}:{PORT}", health.sentinel, lambda: os._exit(0)) if "--tray" in sys.argv else None
     if icon and icon.available():
-        # L'icona deve girare nel thread principale; il server passa in un thread secondario
+        # The icon must run on the main thread; the server moves to a secondary thread
         threading.Thread(target=server.serve_forever, daemon=True).start()
         _tray_running = True
         icon.run()

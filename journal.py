@@ -1,8 +1,8 @@
-"""Diario degli interventi: ogni modifica fatta dal monitor (o annotata a mano) con data, prima/dopo e annullamento.
+"""Journal of changes: every change made by the monitor (or noted by hand) with date, before/after and undo.
 
-I dati stanno in data\\journal.json. Le voci con "undo" possono essere annullate dalla dashboard; le note manuali
-servono a segnare interventi fatti fuori dal programma (es. "reinserita la scheda video") e compaiono anche
-come segnaposto nello storico della sentinella.
+Data lives in data\\journal.json. Entries with "undo" can be undone from the dashboard; manual notes
+record changes made outside the program (e.g. "reseated the graphics card") and also appear
+as markers in the Sentinel history.
 """
 import json
 import os
@@ -38,7 +38,7 @@ def entries():
 
 
 def add(kind, title, detail="", before=None, after=None, undo=None, ok=True, message=""):
-    """kind: action | cleanup | gamemode | bench | settings | note. undo: {"action": id, "params": {...}} oppure None."""
+    """kind: action | cleanup | gamemode | bench | settings | note. undo: {"action": id, "params": {...}} or None."""
     e = {"id": uuid.uuid4().hex[:12], "ts": time.time(), "kind": kind, "title": title, "detail": detail,
          "before": before, "after": after, "undo": undo if ok else None, "undone": None, "ok": ok, "message": message}
     with _lock:
@@ -64,7 +64,7 @@ def mark_undone(eid, message=""):
 
 
 def delete(eid):
-    """Solo per le note manuali: le modifiche reali restano nel diario."""
+    """Manual notes only: real changes stay in the journal."""
     with _lock:
         data = _load()
         keep = [e for e in data if not (e["id"] == eid and e["kind"] == "note")]
@@ -75,7 +75,7 @@ def delete(eid):
 
 
 def remove_where(pred):
-    """Rimuove le voci per cui pred(voce) è vero (usato quando si elimina un benchmark)."""
+    """Removes the entries for which pred(entry) is true (used when a benchmark is deleted)."""
     with _lock:
         data = _load()
         keep = [e for e in data if not pred(e)]

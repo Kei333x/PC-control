@@ -1,9 +1,9 @@
-"""Icona nell'area di notifica (vicino all'orologio) e avvio automatico all'accesso.
+"""Icon in the notification area (next to the clock) and automatic start at sign-in.
 
-- Icona: apre la dashboard, mostra lo stato della sentinella, chiude il monitor. Quando compare un nuovo evento
-  critico (reset del driver video, errore WHEA, spegnimento improvviso, schermata blu) mostra una notifica.
-  Richiede la libreria pystray; senza, il monitor funziona lo stesso, solo senza icona.
-- Avvio automatico: voce "MonitorProcessi" in HKCU\\...\\Run che lancia pythonw monitor.py --no-browser --tray.
+- Icon: opens the dashboard, shows the Sentinel status, closes the monitor. When a new critical event appears
+  (graphics driver reset, WHEA error, unexpected shutdown, blue screen) it shows a notification.
+  Requires the pystray library; without it the monitor still works, just without the icon.
+- Automatic start: "MonitorProcessi" value in HKCU\\...\\Run that launches pythonw monitor.py --no-browser --tray.
 """
 import os
 import sys
@@ -46,7 +46,7 @@ def set_autostart(enable):
                 winreg.DeleteValue(k, RUN_NAME)
             except FileNotFoundError:
                 pass
-    journal.add("settings", "Avvio automatico del monitor " + ("attivato" if enable else "disattivato"),
+    journal.add("settings", "Monitor automatic start " + ("enabled" if enable else "disabled"),
                 autostart_command() if enable else "")
     return autostart_enabled()
 
@@ -56,7 +56,7 @@ def _icon_image(alert=False):
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((2, 2, 62, 62), 14, fill=(47, 111, 237, 255))
-    # tre barre, come un piccolo grafico di attività
+    # three bars, like a small activity chart
     for i, h in enumerate((22, 36, 28)):
         x = 14 + i * 13
         d.rounded_rectangle((x, 50 - h, x + 9, 50), 3, fill=(255, 255, 255, 255))
@@ -83,9 +83,9 @@ class Tray:
     def _status_text(self, _item=None):
         s = self.sentinel.summary()
         if not s["ok"]:
-            return "Salute: in lettura…"
+            return "Health: reading…"
         n = s["since_boot"]
-        return "Salute: nessun errore critico dall'avvio" if not n else f"Salute: {n} eventi critici dall'avvio"
+        return "Health: no critical errors since startup" if not n else f"Health: {n} critical events since startup"
 
     def _notify(self, new):
         self.alert = True
@@ -93,23 +93,23 @@ class Tray:
             self.icon.icon = _icon_image(True)
             labels = sorted({e["label"] for e in new})
             try:
-                self.icon.notify(f"{len(new)} nuov{'o evento' if len(new) == 1 else 'i eventi'}: {', '.join(labels)}. Apri la scheda Salute del sistema.",
-                                 "Monitor Processi")
+                self.icon.notify(f"{len(new)} new event{'' if len(new) == 1 else 's'}: {', '.join(labels)}. Open the System health tab.",
+                                 "PC-control")
             except Exception:
                 pass
 
     def run(self):
-        """Blocca il thread chiamante (va eseguito nel thread principale)."""
+        """Blocks the calling thread (must run on the main thread)."""
         import pystray
         open_dash = lambda *_: (setattr(self, "alert", False), self.icon and setattr(self.icon, "icon", _icon_image(False)), webbrowser.open(self.url))
         menu = pystray.Menu(
-            pystray.MenuItem("Apri Monitor Processi", open_dash, default=True),
+            pystray.MenuItem("Open PC-control", open_dash, default=True),
             pystray.MenuItem(self._status_text, None, enabled=False),
-            pystray.MenuItem("Avvia con Windows", lambda *_: set_autostart(not autostart_enabled()), checked=lambda _i: autostart_enabled()),
+            pystray.MenuItem("Start with Windows", lambda *_: set_autostart(not autostart_enabled()), checked=lambda _i: autostart_enabled()),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Esci", lambda *_: self._quit()),
+            pystray.MenuItem("Exit", lambda *_: self._quit()),
         )
-        self.icon = pystray.Icon("MonitorProcessi", _icon_image(False), "Monitor Processi", menu)
+        self.icon = pystray.Icon("MonitorProcessi", _icon_image(False), "PC-control", menu)
         self.sentinel.listeners.append(self._notify)
         self.icon.run()
 
