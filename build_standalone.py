@@ -50,6 +50,8 @@ ITALIANO
 4. Alla fine il report si apre nel browser e si apre la cartella con
        Crash-Report-NOMEPC-DATA.zip
    sul Desktop: invia quello zip (o il contenuto di REPORT.txt).
+   Attenzione: il report contiene dati del PC (nome del computer e dell'utente, hardware,
+   programmi, registro eventi, minidump). Invialo solo a chi ti fidi, non pubblicarlo.
 
 Versione veloce: CrashAnalyzer-Quick-EN.bat parte subito, senza menu, con l'analisi rapida
 e il report in inglese (stesso contenuto di 1 = analisi rapida, WinDbg non viene proposto).
@@ -82,6 +84,8 @@ ENGLISH
 4. At the end the report opens in your browser, and a folder opens showing
        Crash-Report-PCNAME-DATE.zip
    on your Desktop: send that zip (or the contents of REPORT.txt).
+   Note: the report contains data about the PC (computer and user name, hardware, software,
+   event log, minidumps). Send it only to people you trust; do not post it publicly.
 
 Fast version: CrashAnalyzer-Quick-EN.bat starts right away with no menu, runs the quick
 analysis and writes the report in English (same content as 1 = quick analysis; WinDbg is
@@ -93,12 +97,16 @@ Microsoft's free debugger.
 
 Command line (optional): CrashAnalyzer.bat does not take arguments; to automate, run
 crash_analyzer.ps1 directly with -Mode quick|full -Lang it|en -Days N -OutDir path -Json.
+
+Licenza / License: MIT - https://github.com/Kei333x/PC-control
 """
 
 
 def main():
     with open(os.path.join(HERE, "crash_analyzer.ps1"), encoding="utf-8-sig") as f:
         ps = f.read().replace("\r\n", "\n")
+    with open(os.path.join(HERE, "LICENSE"), encoding="utf-8") as f:
+        notice = "PC-control - https://github.com/Kei333x/PC-control\n\n" + f.read().strip() + "\n\n"
     os.makedirs(DIST, exist_ok=True)
     # Le variabili si impostano dopo l'elevazione: il processo elevato non eredita l'ambiente di quello che lo avvia.
     variants = [
@@ -109,9 +117,10 @@ def main():
     for name, title, preset in variants:
         out = os.path.join(DIST, name)
         header = HEADER.replace("::TITLE::", title).replace("::PRESET::\n", preset)
-        # Senza BOM: cmd.exe non riconoscerebbe "@echo off" sulla prima riga. Il testo dopo "exit /b" non viene mai letto da cmd.
+        # Senza BOM: cmd.exe non riconoscerebbe "@echo off" sulla prima riga. Il testo dopo "exit /b" non viene mai letto da cmd,
+        # quindi la licenza sta lì: accompagna il file anche quando viene copiato da solo.
         with open(out, "w", encoding="utf-8", newline="\r\n") as f:
-            f.write(header + MARK + "\n" + ps)
+            f.write(header + notice + MARK + "\n" + ps)
         print(f"Creato {out} ({os.path.getsize(out) // 1024} KB)")
     with open(os.path.join(DIST, "README.txt"), "w", encoding="utf-8-sig", newline="\r\n") as f:
         f.write(README)

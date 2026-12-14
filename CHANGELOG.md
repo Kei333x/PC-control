@@ -6,6 +6,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/) e i
 ## [Non rilasciato]
 
 ### Aggiunto
+- Licenza MIT (`LICENSE`); i file creati da `build_standalone.py` ne contengono il testo e `dist\README.txt` avvisa che il report contiene dati del PC. Nel README, tabella delle licenze delle dipendenze.
 - `dist\CrashAnalyzer-Quick-EN.bat`, creato da `build_standalone.py` insieme a `CrashAnalyzer.bat`: versione portatile che parte senza menu, esegue l'analisi rapida e scrive il report in inglese.
 - README: sezione «Per chi sviluppa»; `porte_log.ps1` nella struttura del progetto; opzione `--tray` tra i comandi da terminale.
 

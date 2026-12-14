@@ -109,6 +109,14 @@ Si apre il browser su http://127.0.0.1:8765. In alternativa scarica lo ZIP da **
 python -m pip install --user -r requirements.txt
 ```
 
+| Dipendenza | A cosa serve | Licenza |
+|---|---|---|
+| [psutil](https://github.com/giampaolo/psutil) | Dati su processi e sistema | BSD-3-Clause |
+| [Pillow](https://github.com/python-pillow/Pillow) | Icone dei programmi | MIT-CMU |
+| [pystray](https://github.com/moses-palmer/pystray) | Icona nell'area di notifica (facoltativa) | LGPL-3.0 |
+
+Le dipendenze si installano con `pip` e non sono incluse nel repository.
+
 ## Avvio
 
 | File | Cosa fa |
@@ -296,4 +304,4 @@ Segnalazioni e proposte sono benvenute nelle [Issue](https://github.com/Kei333x/
 
 ## Licenza
 
-[MIT](LICENSE): puoi usarlo, modificarlo e ridistribuirlo liberamente. Il software è fornito così com'è, senza garanzie: le modifiche al sistema sono pensate per essere annullabili, ma usalo sotto la tua responsabilità.
+[MIT](LICENSE): puoi usarlo, modificarlo e ridistribuirlo liberamente. Il software è fornito così com'è, senza garanzie: le modifiche al sistema sono pensate per essere annullabili, ma usalo sotto la tua responsabilità. I file creati da `build_standalone.py` contengono il testo della licenza, così li accompagna anche quando vengono copiati da soli.
