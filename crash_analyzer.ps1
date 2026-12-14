@@ -623,7 +623,7 @@ if ($RamOver) {
 }
 
 # Riavvii pianificati (non sono crash)
-$Plan = foreach ($e in $ev1074) { $d = $e.Properties; [pscustomobject]@{ When = $e.TimeCreated; Process = "$($d[0].Value)"; Reason = "$($d[2].Value)"; Type = "$($d[4].Value)"; User = "$($d[6].Value)" } }
+$Plan = foreach ($e in $ev1074) { $d = $e.Properties; [pscustomobject]@{ When = $e.TimeCreated; Process = "$($d[0].Value)"; Exe = [IO.Path]::GetFileName(([string]$d[0].Value -replace '\s*\([^)]*\)\s*$', '')); Reason = "$($d[2].Value)"; Type = "$($d[4].Value)"; User = "$($d[6].Value)" } }
 $Plan = @($Plan)
 $updPlan = @($Plan | Where-Object { $_.Process -match 'TrustedInstaller|MoUsoCoreWorker|usoclient|wuauclt|svchost' })
 if ($updPlan.Count) { Add-Finding 'INFO' ((L '{0} restarts planned by Windows Update/system' '{0} riavvii pianificati da Windows Update o dal sistema') -f $updPlan.Count) (L 'These are NOT crashes: Windows restarted to install updates.' 'NON sono crash: Windows si è riavviato per installare aggiornamenti.') (L 'Set "Active hours" in Windows Update if restarts happen while you are using the PC.' 'Imposta l''"Orario di attività" in Windows Update se i riavvii avvengono mentre usi il PC.') 'planned' 'Windows Update restarts automatically active hours' }
@@ -691,7 +691,7 @@ foreach ($e in $appErr) {
 }
 $otherList = @($sysErr | Where-Object { $_.Level -le 2 -and -not $matched[$_.RecordId] -and -not ($_.Id -in 41, 6008 -and $_.ProviderName -match 'Kernel-Power|EventLog') } | Select-Object -First 400)
 foreach ($e in $otherList) { Add-Ev $e.TimeCreated 'other' 'low' "$($e.ProviderName) - $(L 'event' 'evento') $($e.Id)" (Msg1 $e) "$($e.ProviderName) event ID $($e.Id)" }
-foreach ($p in $Plan) { Add-Ev $p.When 'planned' 'low' "$(L 'Planned' 'Pianificato'): $($p.Type) - $($p.Process)" "$($p.Reason) ($(L 'user' 'utente'): $($p.User))" "event 1074 $([IO.Path]::GetFileName($p.Process))" }
+foreach ($p in $Plan) { Add-Ev $p.When 'planned' 'low' "$(L 'Planned' 'Pianificato'): $($p.Type) - $($p.Process)" "$($p.Reason) ($(L 'user' 'utente'): $($p.User))" "event 1074 $($p.Exe)" }
 $Ev = @($Ev | Sort-Object When -Descending)
 $CatCount = @{}; foreach ($k in $Cats.Keys) { $CatCount[$k] = @($Ev | Where-Object Cat -eq $k).Count }
 

@@ -11,6 +11,10 @@
 
 </div>
 
+![La scheda Processi della dashboard](docs/dashboard.png)
+
+<sub>Schermata con dati dimostrativi.</sub>
+
 > **English summary** — A local dashboard for Windows 10/11. It lists every running process and explains what it does and whether it is safe to close, watches system health (crashes, blue screens, hardware errors), audits your configuration with fixes you can undo, and cleans caches safely. It runs entirely on your PC (`127.0.0.1` only, no telemetry). The interface is in Italian; Crash Analyzer reports are available in English.
 
 ## In breve

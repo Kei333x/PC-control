@@ -16,6 +16,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/) e i
 - ROADMAP: la prossima versione è la 2.2 (la 2.1 è già uscita); aggiunti i miglioramenti tecnici emersi dalla revisione.
 
 ### Corretto
+- Crash Analyzer: il link di ricerca online degli spegnimenti e riavvii pianificati (evento 1074) non contiene più il nome del computer, che finiva nella ricerca su Google.
 - Pulizia: la dimensione delle voci non segue più le junction e i collegamenti simbolici. I «Pacchetti inutilizzati di pnpm» risultavano di decine di GB perché l'archivio di pnpm contiene collegamenti alle cartelle dei progetti, che venivano contate per intero.
 - Pulizia: la «Cache di uv» considera la cartella indicata da `UV_CACHE_DIR` oltre a quella predefinita in `AppData\Local\uv\cache`, che resta orfana quando la cache viene spostata; prima si misurava una cartella e se ne svuotava un'altra.
 - Pulizia: un comando di svuotamento che fallisce (npm, pip, uv, Yarn, pnpm, NuGet) è ora segnato come non riuscito, nel riepilogo e nel Diario; prima risultava riuscito con il messaggio d'errore accanto. Se la cache di uv è in uso l'avviso arriva dopo 15 secondi invece che dopo 5 minuti e dice di chiudere il programma avviato con uv o uvx.
