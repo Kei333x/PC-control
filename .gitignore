@@ -1,0 +1,30 @@
+__pycache__/
+*.pyc
+*.log
+crash_reports/
+dist/
+data/
+
+# Report diagnostici e dump salvati fuori dalle cartelle previste
+Crash-Report-*/
+Crash-Report-*.zip
+REPORT.html
+REPORT.txt
+minidump/
+*.dmp
+*.mdmp
+*.hdmp
+*.evtx
+windbg-analysis-*.txt
+battery-report.html
+systeminfo.txt
+porte_*.csv
+
+# Segreti e ambiente di sviluppo
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+.venv/
+.pytest_cache/

@@ -1,0 +1,1247 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor Processi</title>
+<style>
+:root{
+  --bg:#f6f7f9; --panel:#ffffff; --panel2:#f0f2f5; --text:#1b1f24; --muted:#5f6b7a; --line:#e2e6eb;
+  --accent:#2f6fed; --accent-soft:#e6eefe; --ok:#1f9d55; --warn:#c77700; --bad:#d23c3c;
+  --bar:#2f6fed; --bar2:#8a5cf6; --shadow:0 1px 2px rgba(0,0,0,.05),0 4px 16px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0f1216; --panel:#171b21; --panel2:#1f242c; --text:#e7ebf0; --muted:#95a1b2; --line:#2a313b;
+    --accent:#6b9bff; --accent-soft:#1d2a44; --ok:#3ecf7e; --warn:#f0a83a; --bad:#ff6b6b;
+    --bar:#6b9bff; --bar2:#a78bfa; --shadow:none;
+  }
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+header{padding:18px 24px 8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:20px;margin:0;font-weight:650;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px}
+.spacer{flex:1}
+.stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;padding:8px 24px 12px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow)}
+.stat .lbl{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.stat .val{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;margin-top:2px}
+.stat .meter{height:6px;background:var(--panel2);border-radius:4px;margin-top:8px;overflow:hidden}
+.stat .meter i{display:block;height:100%;background:var(--accent);border-radius:4px;transition:width .4s}
+.toolbar{display:flex;gap:8px;align-items:center;padding:4px 24px 12px;flex-wrap:wrap}
+input[type=search]{flex:1;min-width:200px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit}
+input[type=search]:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.chip{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:6px 11px;border-radius:999px;cursor:pointer;font:inherit;font-size:13px}
+.chip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:7px 12px;border-radius:9px;cursor:pointer;font:inherit;font-size:13px}
+.btn:hover{border-color:var(--accent)}
+.btn.danger{color:var(--bad);border-color:var(--bad)}
+.btn.danger.solid{background:var(--bad);color:#fff}
+.notice{margin:0 24px 12px;padding:10px 14px;border-radius:10px;background:var(--accent-soft);color:var(--text);font-size:13px}
+.wrap{padding:0 24px 24px}
+table{width:100%;border-collapse:separate;border-spacing:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+th{position:sticky;top:0;background:var(--panel2);text-align:left;font-size:12px;font-weight:600;color:var(--muted);padding:9px 12px;cursor:pointer;user-select:none;white-space:nowrap;border-bottom:1px solid var(--line)}
+th.num,td.num{text-align:right}
+th.sorted{color:var(--accent)}
+td{padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:middle;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:none}
+tbody tr{cursor:pointer}
+tbody tr:hover td{background:var(--panel2)}
+tbody tr.sel td{background:var(--accent-soft)}
+.pname{display:flex;align-items:center;gap:10px;min-width:0}
+.ico{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:13px;flex:none;color:#fff}
+.ico.img{background:transparent!important}
+.ico img{width:28px;height:28px;display:block}
+.drawer .hd .ico img{width:32px;height:32px}
+.facts{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.facts li{padding:8px 11px;border-radius:9px;background:var(--panel2);font-size:13px;border-left:3px solid var(--line)}
+.facts li.ok{border-left-color:var(--ok)}
+.facts li.warn{border-left-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,var(--panel2))}
+.facts li.bad{border-left-color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,var(--panel2))}
+.cell-bar .b.g i{background:var(--ok)}
+.pname .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pname .d{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
+.cnt{font-size:11px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:0 5px;margin-left:6px;color:var(--muted);font-weight:600}
+.warnflag{color:var(--bad);font-weight:700;margin-left:6px}
+.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);white-space:nowrap}
+.cell-bar{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.cell-bar .b{width:60px;height:6px;background:var(--panel2);border-radius:4px;overflow:hidden}
+.cell-bar .b i{display:block;height:100%;background:var(--bar)}
+.cell-bar .b.m i{background:var(--bar2)}
+.hot{color:var(--bad);font-weight:600}
+/* pannello dettaglio */
+.drawer{position:fixed;top:0;right:0;height:100%;width:min(560px,100%);background:var(--panel);border-left:1px solid var(--line);box-shadow:-8px 0 30px rgba(0,0,0,.15);transform:translateX(100%);transition:transform .2s;overflow:auto;z-index:10}
+.drawer.open{transform:none}
+.drawer .hd{position:sticky;top:0;background:var(--panel);padding:18px 20px 12px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start;z-index:1}
+.drawer .hd h2{margin:0;font-size:18px;word-break:break-all}
+.drawer .bd{padding:16px 20px 40px}
+.sec{margin-bottom:18px}
+.sec h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 8px}
+.explain{background:var(--panel2);border-radius:10px;padding:12px 14px;line-height:1.55}
+.alert{background:color-mix(in srgb,var(--bad) 14%,transparent);border:1px solid var(--bad);border-radius:10px;padding:10px 12px;margin-bottom:14px}
+.kv{display:grid;grid-template-columns:140px 1fr;gap:6px 12px;font-size:13px}
+.kv div:nth-child(odd){color:var(--muted)}
+.kv div{word-break:break-all}
+.res{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.res .r{background:var(--panel2);border-radius:10px;padding:10px}
+.res .r b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+.res .r span{font-size:12px;color:var(--muted)}
+.svc{border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-bottom:6px}
+.svc b{font-size:13px}
+.svc .n{font-size:11px;color:var(--muted)}
+.svc p{margin:4px 0 0;font-size:12.5px;color:var(--muted)}
+.list a{color:var(--accent);cursor:pointer;text-decoration:none}
+.list a:hover{text-decoration:underline}
+code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px;background:var(--panel2);padding:8px 10px;border-radius:8px;display:block;word-break:break-all;white-space:pre-wrap}
+.close-badge{font-size:12px;padding:3px 9px;border-radius:999px;font-weight:600}
+.close-si{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.close-sconsigliato{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn)}
+.close-no{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+.conn{font-family:Consolas,monospace;font-size:12px;display:grid;grid-template-columns:1fr 1fr auto;gap:4px 10px}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
+.toast.show{opacity:1}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+/* schede e salute del sistema */
+.tabs{display:flex;gap:6px;padding:0 24px 12px;flex-wrap:wrap}
+.tab{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:8px 14px;border-radius:10px;cursor:pointer;font:inherit;font-size:14px;font-weight:600}
+.tab.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.tab .cnt{background:var(--bad);color:#fff;border:none}
+.hbadge{border:1px solid var(--line);background:var(--panel);color:var(--muted);padding:6px 12px;border-radius:999px;cursor:pointer;font:inherit;font-size:13px}
+.hbadge.ok{color:var(--ok)}
+.hbadge.bad{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:600}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px;box-shadow:var(--shadow)}
+.panel>h2{font-size:15px;margin:0 0 4px}
+.panel>.sub{margin-bottom:12px}
+.hgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.hcard{background:var(--panel2);border-radius:10px;padding:10px 12px;border-left:4px solid var(--ok)}
+.hcard.bad{border-left-color:var(--bad)}
+.hcard .n{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums}
+.hcard.bad .n{color:var(--bad)}
+.ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ctl label{display:flex;gap:6px;align-items:center;font-size:13px}
+select{padding:6px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:13px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn:disabled{opacity:.5;cursor:default}
+.prog{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden;margin:10px 0 6px}
+.prog i{display:block;height:100%;background:var(--accent);transition:width .4s}
+.main-hyp{font-size:15px;font-weight:600;padding:12px 14px;border-radius:10px;background:var(--panel2);border-left:5px solid var(--accent);margin:10px 0}
+.find{border-left:4px solid var(--line);background:var(--panel2);border-radius:9px;padding:10px 12px;margin-bottom:8px}
+.find.HIGH{border-left-color:var(--bad)}
+.find.MEDIUM{border-left-color:var(--warn)}
+.find p{margin:5px 0;font-size:13px}
+.sev{display:inline-block;font-size:11px;font-weight:700;padding:1px 8px;border-radius:999px;color:#fff;background:var(--muted);margin-right:6px;vertical-align:1px}
+.sev.HIGH{background:var(--bad)}
+.sev.MEDIUM{background:var(--warn)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.tbl-wrap{overflow-x:auto;border-radius:10px}
+.tbl-wrap table{font-size:12.5px}
+.tbl-wrap td,.tbl-wrap th{padding:6px 9px}
+#view-health tbody tr{cursor:default}
+/* ottimizzazione, pulizia, strumenti, diario */
+.chk-row{display:grid;grid-template-columns:150px 1fr auto;gap:6px 14px;align-items:start;padding:11px 0;border-top:1px solid var(--line)}
+.chk-row:first-of-type{border-top:none}
+.st{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;background:var(--panel2);color:var(--muted)}
+.st.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
+.st.info{color:var(--accent);background:var(--accent-soft)}
+.st.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 15%,transparent)}
+.st.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 15%,transparent)}
+.chk-row .t{font-weight:600}
+.chk-row .v{font-size:13px;margin-top:2px}
+.chk-row .why{font-size:12.5px;color:var(--muted);margin-top:4px}
+.chk-row .acts{display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+.chk-row .acts .btn{white-space:nowrap}
+.linkbtn{background:none;border:none;color:var(--accent);cursor:pointer;font:inherit;font-size:12.5px;padding:0}
+.linkbtn:hover{text-decoration:underline}
+.adm{font-size:10.5px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:5px;padding:0 4px;margin-left:4px;vertical-align:1px}
+.switch{position:relative;width:38px;height:22px;border-radius:999px;border:none;cursor:pointer;background:var(--line);flex:none}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.switch.on{background:var(--ok)}
+.switch.on::after{left:19px}
+.switch:disabled{opacity:.5;cursor:default}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center;z-index:30;padding:16px}
+.modal{background:var(--panel);border:1px solid var(--line);border-radius:14px;max-width:640px;width:100%;max-height:85vh;overflow:auto;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.modal h3{margin:0 0 10px;font-size:16px}
+.modal label.opt{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.big{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums}
+.delta-up{color:var(--ok);font-weight:600}
+.delta-down{color:var(--bad);font-weight:600}
+.jrow{display:grid;grid-template-columns:130px 1fr auto;gap:4px 14px;padding:10px 0;border-top:1px solid var(--line);align-items:start}
+.jrow:first-child{border-top:none}
+.jrow.undone .t{text-decoration:line-through;color:var(--muted)}
+input[type=text]{padding:8px 11px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:13px}
+/* grafico storico: colori delle serie (palette categoriale convalidata, ordine fisso) */
+.viz{--s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;--s4:#eda100;--grid:#e8e7e3;--axis:#8a8984;--mark:#52514e}
+@media (prefers-color-scheme: dark){ .viz{--s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;--grid:#2c2c2a;--axis:#8f8e88;--mark:#c3c2b7} }
+.viz svg{display:block;width:100%;overflow:visible}
+.viz .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;margin:4px 0 8px}
+.viz .legend span{display:inline-flex;align-items:center;gap:6px}
+.viz .legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.viz-tip{position:fixed;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:12.5px;box-shadow:0 6px 24px rgba(0,0,0,.18);z-index:25;min-width:170px}
+.viz-tip .row{display:flex;justify-content:space-between;gap:12px}
+@media (max-width:820px){
+  .hgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tabs{padding:0 16px 12px}
+  .chk-row{grid-template-columns:1fr}
+  .chk-row .acts{align-items:flex-start}
+  .jrow{grid-template-columns:1fr}
+}
+@media (max-width:820px){
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));padding:8px 16px}
+  header,.toolbar,.wrap{padding-left:16px;padding-right:16px}
+  .hide-sm{display:none}
+  .pname .d{max-width:160px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Monitor Processi</h1>
+    <div class="sub" id="sub">Caricamento…</div>
+  </div>
+  <div class="spacer"></div>
+  <button class="hbadge" id="hbadge" title="Sentinella: reset del driver video, errori hardware WHEA, spegnimenti improvvisi e schermate blu dall'ultimo avvio">Salute: …</button>
+  <button class="btn" id="pause">⏸ Pausa</button>
+</header>
+
+<div class="stats">
+  <div class="stat"><div class="lbl">CPU</div><div class="val" id="s-cpu">–</div><div class="meter"><i id="m-cpu"></i></div></div>
+  <div class="stat"><div class="lbl">Memoria RAM</div><div class="val" id="s-mem">–</div><div class="meter"><i id="m-mem"></i></div></div>
+  <div class="stat"><div class="lbl">GPU</div><div class="val" id="s-gpu">–</div><div class="meter"><i id="m-gpu" style="background:var(--ok)"></i></div><div class="sub" id="s-gpu2" style="margin-top:6px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div></div>
+  <div class="stat"><div class="lbl">Disco di sistema</div><div class="val" id="s-disk">–</div><div class="meter"><i id="m-disk"></i></div></div>
+  <div class="stat"><div class="lbl">Processi</div><div class="val" id="s-count">–</div><div class="sub" id="s-uptime" style="margin-top:6px"></div></div>
+  <div class="stat"><div class="lbl">Rete</div><div class="val" id="s-net" style="font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">–</div><div class="sub" id="s-net2" style="margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><button class="btn" id="nettest" style="margin-top:8px;width:100%" title="Ping al router e a internet, confronto dei server DNS. Circa 10 secondi e meno di 15 KB di traffico.">🌐 Test connessione e DNS</button></div>
+</div>
+
+<div class="tabs">
+  <button class="tab on" data-view="proc">Processi</button>
+  <button class="tab" data-view="health">Salute del sistema <span class="cnt" id="tabHealthCnt" hidden></span></button>
+  <button class="tab" data-view="audit">Ottimizzazione <span class="cnt" id="tabAuditCnt" hidden></span></button>
+  <button class="tab" data-view="clean">Pulizia</button>
+  <button class="tab" data-view="tools">Strumenti</button>
+  <button class="tab" data-view="journal">Diario</button>
+</div>
+
+<div id="view-proc">
+<div id="adminNote" class="notice" hidden>ℹ️ Il monitor non è avviato come amministratore: per alcuni processi di sistema percorso, descrizione e consumi potrebbero non essere visibili. Usa <b>“Avvia come amministratore.bat”</b> per vedere tutto.</div>
+
+<div class="toolbar">
+  <input type="search" id="q" placeholder="Cerca per nome, descrizione, azienda, servizio, PID…">
+  <button class="chip on" id="group" title="Unisce le istanze con lo stesso nome (es. 30 processi di Chrome)">Raggruppa per nome</button>
+</div>
+<div class="toolbar" id="cats"></div>
+
+<div class="wrap">
+  <table>
+    <thead><tr>
+      <th data-k="name">Processo</th>
+      <th data-k="category" class="hide-sm">Tipo</th>
+      <th data-k="cpu" class="num">CPU</th>
+      <th data-k="mem" class="num">RAM</th>
+      <th data-k="gpu" class="num">GPU</th>
+      <th data-k="io" class="num hide-sm">Disco</th>
+      <th data-k="threads" class="num hide-sm">Thread</th>
+      <th data-k="pid" class="num hide-sm">PID</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+</div>
+
+<div id="view-health" class="wrap" hidden>
+  <section class="panel">
+    <h2>Sentinella</h2>
+    <div class="sub">Eventi critici dall'ultimo avvio, letti dal registro di sistema ogni minuto. Non servono permessi di amministratore.</div>
+    <div class="hgrid" id="h-cards"></div>
+    <div id="h-recent" style="margin-top:12px"></div>
+  </section>
+
+  <section class="panel">
+    <div class="ctl" style="justify-content:space-between">
+      <div><h2 style="margin:0">Storico degli eventi critici</h2>
+        <div class="sub">Eventi al giorno. Le linee tratteggiate sono le modifiche registrate nel Diario: servono a vedere se un intervento ha funzionato.</div></div>
+      <div class="ctl">
+        <select id="hist-days"><option value="30">30 giorni</option><option value="90" selected>90 giorni</option><option value="180">180 giorni</option></select>
+        <button class="btn" id="hist-table-btn">Mostra come tabella</button>
+      </div>
+    </div>
+    <div class="viz" id="hist"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Analisi di crash e spegnimenti improvvisi</h2>
+    <div class="sub">Legge eventi, dump delle schermate blu, salute dei dischi, driver, RAM e collegamento PCIe della scheda video, poi propone cause e rimedi. Richiede l'autorizzazione di amministratore (finestra UAC di Windows). Non modifica il sistema.</div>
+    <div class="ctl">
+      <label>Tipo
+        <select id="h-mode">
+          <option value="quick">Rapida (2-5 minuti)</option>
+          <option value="full">Completa (15-40 minuti: + WinDbg, chkdsk, sfc, test di RAM e disco)</option>
+        </select></label>
+      <label>Periodo
+        <select id="h-days"><option value="30">30 giorni</option><option value="90" selected>90 giorni</option><option value="180">180 giorni</option><option value="365">1 anno</option></select></label>
+      <label>Lingua del report
+        <select id="h-lang"><option value="en" selected>English</option><option value="it">Italiano</option></select></label>
+      <label id="h-windbg-l" hidden><input type="checkbox" id="h-windbg"> Installa WinDbg se manca (debugger gratuito di Microsoft, per individuare il driver colpevole)</label>
+      <button class="btn primary" id="h-run">▶ Avvia analisi</button>
+    </div>
+    <div id="h-job"></div>
+  </section>
+
+  <section class="panel" id="h-report-panel" hidden>
+    <div class="ctl" style="justify-content:space-between">
+      <h2 style="margin:0">Report</h2>
+      <label>Report salvati <select id="h-reports"></select></label>
+    </div>
+    <div id="h-report"></div>
+  </section>
+</div>
+
+<div id="view-audit" class="wrap" hidden>
+  <section class="panel">
+    <div class="ctl" style="justify-content:space-between">
+      <div><h2 style="margin:0">Controllo del PC</h2>
+        <div class="sub" id="a-sub">Configurazione di alimentazione, avvio, sistema, rete, privacy, sicurezza, driver e BIOS. Ogni modifica è registrata nel Diario e si può annullare.</div></div>
+      <div class="ctl">
+        <label class="sub"><input type="checkbox" id="a-showok"> mostra anche le voci a posto</label>
+        <button class="btn" id="a-refresh">↻ Ricontrolla</button>
+        <button class="btn primary" id="a-apply">Applica i consigliati…</button>
+      </div>
+    </div>
+    <div class="ctl" id="a-counts" style="margin-top:10px"></div>
+  </section>
+  <div id="a-groups"></div>
+</div>
+
+<div id="view-clean" class="wrap" hidden>
+  <section class="panel">
+    <div class="ctl" style="justify-content:space-between">
+      <div><h2 style="margin:0">Pulizia guidata</h2>
+        <div class="sub">Solo cache e file temporanei che si ricreano da soli. I file personali vengono solo mostrati. Ogni pulizia va nel Diario.</div></div>
+      <div class="ctl">
+        <button class="btn" id="c-rescan">↻ Ricalcola</button>
+        <button class="btn" id="c-rec">Seleziona i consigliati</button>
+        <button class="btn primary" id="c-run" disabled>Pulisci</button>
+      </div>
+    </div>
+    <div class="ctl" style="margin-top:10px"><div><div class="sub">Recuperabili in totale</div><div class="big" id="c-total">…</div></div><div id="c-status" class="sub"></div></div>
+  </section>
+  <div id="c-groups"></div>
+  <section class="panel">
+    <div class="ctl" style="justify-content:space-between">
+      <div><h2 style="margin:0">File più grandi sul disco</h2>
+        <div class="sub">Cerca su tutti i dischi fissi i file sopra la soglia e li divide per categoria. Quelli «rimasti senza uso» (temporanei vecchi, download interrotti, cartelle residue di installazioni e aggiornamenti, dump vecchi) si possono eliminare da qui, nel cestino quando possibile; tutti gli altri si aprono in Esplora file e restano al loro posto. La ricerca parte solo su richiesta: su dischi grandi dura qualche minuto.</div></div>
+      <div class="ctl">
+        <label class="sub">Almeno <select id="bf-min"><option value="524288000">500 MB</option><option value="1073741824" selected>1 GB</option><option value="5368709120">5 GB</option></select></label>
+        <button class="btn" id="bf-cancel" hidden>Interrompi</button>
+        <button class="btn primary" id="bf-scan">Cerca</button>
+      </div>
+    </div>
+    <div class="ctl" style="margin-top:10px"><div><div class="sub">Sopra la soglia in totale</div><div class="big" id="bf-total">—</div></div><div id="bf-status" class="sub" style="word-break:break-all"></div></div>
+  </section>
+  <div id="bf-groups"></div>
+</div>
+
+<div id="view-tools" class="wrap" hidden>
+  <section class="panel">
+    <div class="ctl" style="justify-content:space-between">
+      <div><h2 style="margin:0">Modalità gioco</h2>
+        <div class="sub">Chiude le app scelte, ferma Docker e WSL e libera RAM e CPU prima di giocare. Al ritorno riapre tutto.</div></div>
+      <div class="ctl" id="g-buttons"></div>
+    </div>
+    <div id="g-state" style="margin-top:10px"></div>
+    <details style="margin-top:10px"><summary class="sub" style="cursor:pointer">Impostazioni: cosa chiudere</summary>
+      <div class="ctl" style="margin:10px 0">
+        <label><input type="checkbox" id="g-docker"> Chiudi Docker Desktop</label>
+        <label><input type="checkbox" id="g-wsl"> Spegni WSL</label>
+        <label title="Se un programma non si chiude entro 8 secondi viene terminato: eventuali dati non salvati vanno persi"><input type="checkbox" id="g-force"> Forza la chiusura dei programmi che non rispondono</label>
+      </div>
+      <div class="sub" style="margin-bottom:6px">Programmi da chiudere (quelli aperti adesso, dal più pesante; launcher di giochi e Discord esclusi):</div>
+      <div id="g-apps"></div>
+    </details>
+  </section>
+
+  <section class="panel">
+    <h2>Benchmark prima / dopo</h2>
+    <div class="sub">Circa 30 secondi: CPU (un core e tutti), memoria, disco di sistema, rete. Fallo prima e dopo un intervento, a PC scarico, e confronta. Differenze sotto il 5% sono normali oscillazioni.</div>
+    <div class="ctl"><input type="text" id="b-label" placeholder="Etichetta (es. prima dell'aggiornamento del BIOS)" style="flex:1;min-width:220px"><button class="btn primary" id="b-run">▶ Avvia benchmark</button></div>
+    <div id="b-status" style="margin-top:8px"></div>
+    <div id="b-compare" style="margin-top:12px"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Avvio del monitor</h2>
+    <div class="sub">Con l'avvio automatico il monitor parte all'accesso a Windows, senza aprire il browser, con un'icona vicino all'orologio: la sentinella resta sempre attiva e una notifica avvisa dei nuovi eventi critici.</div>
+    <div class="ctl"><button class="switch" id="s-auto"></button><span id="s-auto-l">Avvia con Windows</span></div>
+    <div class="sub" id="s-info" style="margin-top:6px"></div>
+  </section>
+</div>
+
+<div id="view-journal" class="wrap" hidden>
+  <section class="panel">
+    <h2>Diario degli interventi</h2>
+    <div class="sub">Tutto quello che il monitor ha modificato, con data e valore precedente. Le modifiche si possono annullare. Aggiungi una nota per gli interventi fatti a mano (es. "reinserita la scheda video"): compaiono anche nello storico della sentinella.</div>
+    <div class="ctl"><input type="text" id="j-note" placeholder="Nota (es. aggiornato il BIOS alla F18)" style="flex:1;min-width:220px"><button class="btn primary" id="j-add">Aggiungi nota</button></div>
+  </section>
+  <section class="panel" id="j-list"></section>
+</div>
+
+<aside class="drawer" id="drawer">
+  <div class="hd">
+    <div class="ico" id="d-ico"></div>
+    <div style="flex:1;min-width:0"><h2 id="d-title"></h2><div class="sub" id="d-sub"></div></div>
+    <button class="btn" id="d-close">✕</button>
+  </div>
+  <div class="bd" id="d-body"></div>
+</aside>
+<div class="toast" id="toast"></div>
+
+<script>
+const CATS = ["Tutti","App","Sistema","Servizio","Sicurezza","Driver","Sviluppo","Altro"];
+const COLORS = {App:"#2f6fed",Sistema:"#5b6578",Servizio:"#0e9f8e",Sicurezza:"#d23c3c",Driver:"#c77700",Sviluppo:"#8a5cf6",Altro:"#7a7f87"};
+let data = {processes:[],system:{}}, sortKey="cpu", sortDir=-1, cat="Tutti", grouped=true, paused=false;
+let selected = null; // {type:'pid', pid} | {type:'group', name}
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function fmtB(b){ if(!b) return "0 B"; const u=["B","KB","MB","GB","TB"]; let i=Math.floor(Math.log(b)/Math.log(1024)); i=Math.min(i,4); return (b/1024**i).toFixed(i>=3?2:(i?1:0))+" "+u[i]; }
+function fmtRate(b){ return b<1024 ? (b?"<1 KB/s":"–") : fmtB(b)+"/s"; }
+function fmtDur(s){ s=Math.floor(s); const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60); return (d?d+"g ":"")+(h?h+"h ":"")+m+"m"; }
+function toast(t){ const e=$("toast"); e.textContent=t; e.classList.add("show"); setTimeout(()=>e.classList.remove("show"),3000); }
+const iconState = {}; // percorso exe -> "loading" | "ok" | "none"
+const iconUrl = path => "/api/icon?path=" + encodeURIComponent(path);
+let renderQueued = false;
+function scheduleRender(){ if(renderQueued) return; renderQueued = true; setTimeout(()=>{ renderQueued=false; render(); }, 150); }
+function icoHtml(p){
+  if(p.exe && iconState[p.exe] === undefined){
+    iconState[p.exe] = "loading";
+    const im = new Image();
+    im.onload = () => { iconState[p.exe] = "ok"; scheduleRender(); };
+    im.onerror = () => { iconState[p.exe] = "none"; };
+    im.src = iconUrl(p.exe);
+  }
+  if(p.exe && iconState[p.exe] === "ok") return `<div class="ico img"><img src="${iconUrl(p.exe)}" alt=""></div>`;
+  return `<div class="ico" style="background:${COLORS[p.category]||"#777"}">${esc((p.name[0]||"?").toUpperCase())}</div>`;
+}
+const describe = p => p.explain || (p.file_desc && p.file_desc.toLowerCase()!==p.name.toLowerCase() ? p.file_desc : "") || (p.product||"");
+
+$("cats").innerHTML = CATS.map(c=>`<button class="chip${c===cat?" on":""}" data-c="${c}">${c}</button>`).join("");
+$("cats").onclick = e => { const c=e.target.dataset.c; if(!c) return; cat=c; [...$("cats").children].forEach(b=>b.classList.toggle("on",b.dataset.c===c)); render(); };
+$("group").onclick = () => { grouped=!grouped; $("group").classList.toggle("on",grouped); render(); };
+$("q").oninput = render;
+$("pause").onclick = () => { paused=!paused; $("pause").textContent = paused ? "▶ Riprendi" : "⏸ Pausa"; };
+document.querySelectorAll("th").forEach(th => th.onclick = () => {
+  const k=th.dataset.k; if(sortKey===k) sortDir*=-1; else { sortKey=k; sortDir=(k==="name"||k==="category")?1:-1; } render();
+});
+$("d-close").onclick = closeDrawer;
+document.addEventListener("keydown", e => { if(e.key==="Escape") closeDrawer(); });
+function closeDrawer(){ $("drawer").classList.remove("open"); selected=null; render(); }
+
+function groups(list){
+  const m=new Map();
+  for(const p of list){
+    const k=p.name.toLowerCase();
+    let g=m.get(k);
+    if(!g){ g={...p, items:[], cpu:0, mem:0, private:0, threads:0, handles:0, io_read:0, io_write:0, gpu:0, gpu_dedicated:0, gpu_shared:0, warning:null}; m.set(k,g); }
+    g.items.push(p); g.cpu+=p.cpu; g.mem+=p.mem; g.private+=p.private; g.threads+=p.threads; g.handles+=p.handles; g.io_read+=p.io_read; g.io_write+=p.io_write;
+    g.gpu+=p.gpu||0; g.gpu_dedicated+=p.gpu_dedicated||0; g.gpu_shared+=p.gpu_shared||0;
+    if((p.gpu||0) > (g._gpuMax||0)){ g._gpuMax=p.gpu; g.gpu_engine=p.gpu_engine; }
+    if(p.warning) g.warning=p.warning;
+    if(!g.exe && p.exe){ Object.assign(g,{exe:p.exe,file_desc:p.file_desc,company:p.company,product:p.product,version:p.version,location:p.location}); }
+  }
+  return [...m.values()].map(g=>{
+    // istanza "principale": quella non avviata da un processo con lo stesso nome (es. il Chrome padre delle schede)
+    const main = g.items.find(p=>p.parent_name.toLowerCase()!==p.name.toLowerCase()) || g.items[0];
+    return {...g, facts:main.facts, summary:main.summary, windows:g.items.flatMap(p=>p.windows||[]),
+      cpu:Math.round(g.cpu*10)/10, gpu:Math.min(100,Math.round(g.gpu*10)/10), pid:g.items.length===1?g.items[0].pid:null};
+  });
+}
+
+function matches(p, q){
+  if(!q) return true;
+  const hay=[p.name,p.file_desc,p.company,p.product,p.explain,p.summary,p.role,p.exe,String(p.pid),p.user,...(p.windows||[]),...(p.services||[]).flatMap(s=>[s.name,s.display])].join(" ").toLowerCase();
+  return q.split(/\s+/).every(t=>hay.includes(t));
+}
+
+let hoverTable = false, lastOrder = null;
+$("rows").addEventListener("mouseenter", () => hoverTable = true);
+$("rows").addEventListener("mouseleave", () => { hoverTable = false; render(); });
+function render(){
+  const q=$("q").value.trim().toLowerCase();
+  let list=data.processes.filter(p=>(cat==="Tutti"||p.category===cat));
+  let rows = grouped ? groups(list) : list.map(p=>({...p, items:[p]}));
+  rows = rows.filter(r => r.items.some(p=>matches(p,q)));
+  const val = r => sortKey==="io" ? r.io_read+r.io_write : sortKey==="pid" ? (r.pid ?? -r.items.length) : r[sortKey];
+  rows.sort((a,b)=>{ const x=val(a), y=val(b); return (typeof x==="string" ? x.localeCompare(y) : (x||0)-(y||0)) * sortDir; });
+  // Mentre il mouse è sulla tabella l'ordine resta fermo, così il clic non finisce sulla riga sbagliata
+  const keyOf = r => grouped ? r.name.toLowerCase() : String(r.pid);
+  if(hoverTable && lastOrder){
+    const pos = new Map(lastOrder.map((k,i)=>[k,i]));
+    rows.sort((a,b)=>(pos.get(keyOf(a)) ?? 1e9) - (pos.get(keyOf(b)) ?? 1e9));
+  }
+  lastOrder = rows.map(keyOf);
+  document.querySelectorAll("th").forEach(th=>th.classList.toggle("sorted",th.dataset.k===sortKey));
+  const total=data.system.mem_total||1;
+  $("rows").innerHTML = rows.length ? rows.map(r=>{
+    const n=r.items.length, isSel = selected && (selected.type==="group" ? selected.name===r.name.toLowerCase() : r.items.some(p=>p.pid===selected.pid) && (!grouped||n===1));
+    const memPct=r.mem/total*100;
+    return `<tr data-name="${esc(r.name.toLowerCase())}" data-pid="${n===1?r.items[0].pid:""}" class="${isSel?"sel":""}">
+      <td><div class="pname">${icoHtml(r)}
+        <div style="min-width:0"><div class="t">${esc(r.name)}${n>1?`<span class="cnt">×${n}</span>`:""}${r.warning?`<span class="warnflag" title="Posizione sospetta">⚠</span>`:""}</div>
+        <div class="d">${esc(describe(r)||r.company||"")}</div></div></div></td>
+      <td class="hide-sm"><span class="tag">${esc(r.category)}</span></td>
+      <td class="num"><div class="cell-bar"><span class="${r.cpu>=25?"hot":""}">${r.cpu.toFixed(1)}%</span><div class="b"><i style="width:${Math.min(100,r.cpu)}%"></i></div></div></td>
+      <td class="num"><div class="cell-bar"><span class="${memPct>=10?"hot":""}">${fmtB(r.mem)}</span><div class="b m"><i style="width:${Math.min(100,memPct*4)}%"></i></div></div></td>
+      <td class="num"><div class="cell-bar"><span class="${r.gpu>=25?"hot":""}">${r.gpu>=0.1?r.gpu.toFixed(1)+"%":"–"}</span><div class="b g"><i style="width:${Math.min(100,r.gpu)}%"></i></div></div></td>
+      <td class="num hide-sm">${fmtRate(r.io_read+r.io_write)}</td>
+      <td class="num hide-sm">${r.threads||"–"}</td>
+      <td class="num hide-sm">${n===1?r.items[0].pid:`<span class="sub">${n} istanze</span>`}</td>
+    </tr>`;}).join("") : `<tr><td colspan="8" class="empty">Nessun processo trovato.</td></tr>`;
+}
+
+$("rows").onclick = e => {
+  const tr=e.target.closest("tr"); if(!tr||!tr.dataset.name) return;
+  if(tr.dataset.pid) openPid(+tr.dataset.pid); else openGroup(tr.dataset.name);
+};
+
+function renderStats(){
+  const s=data.system;
+  $("s-cpu").textContent=s.cpu.toFixed(0)+"%"; $("m-cpu").style.width=s.cpu+"%";
+  $("s-mem").textContent=`${fmtB(s.mem_used)} / ${fmtB(s.mem_total)}`; $("m-mem").style.width=s.mem_percent+"%";
+  $("s-disk").textContent=`${fmtB(s.disk_used)} / ${fmtB(s.disk_total)}`; $("m-disk").style.width=(s.disk_used/s.disk_total*100)+"%";
+  if(s.gpu_available){
+    $("s-gpu").textContent=s.gpu.toFixed(0)+"%"; $("m-gpu").style.width=Math.min(100,s.gpu)+"%";
+    const names=(s.gpu_names||[]).join(" + ");
+    $("s-gpu2").textContent=`VRAM in uso ${fmtB(s.gpu_mem)}`+(names?` · ${names}`:""); $("s-gpu2").title=names;
+  } else { $("s-gpu").textContent="n/d"; $("s-gpu2").textContent="Contatori GPU non disponibili"; }
+  $("s-count").textContent=s.count;
+  $("s-uptime").textContent="PC acceso da "+fmtDur(Date.now()/1000-s.boot);
+  if(s.health&&s.health.ok){
+    const n=s.health.since_boot, b=$("hbadge");
+    b.className="hbadge "+(n?"bad":"ok");
+    b.textContent = n ? `⚠ ${n} event${n===1?"o critico":"i critici"} dall'avvio` : "✓ Nessun errore critico dall'avvio";
+    $("tabHealthCnt").hidden=!n; $("tabHealthCnt").textContent=n;
+  }
+  if(s.net&&s.net.up){
+    $("s-net").textContent=`↓ ${fmtRate(s.net.rx)}  ↑ ${fmtRate(s.net.tx)}`;
+    $("s-net2").textContent=`${s.net.iface} · ${s.net.speed>=1000?(s.net.speed/1000)+" Gbit/s":s.net.speed+" Mbit/s"}`;
+  } else { $("s-net").textContent="n/d"; $("s-net2").textContent="Nessuna scheda di rete attiva"; }
+  $("sub").textContent=`v${s.version} · ${s.cpu_count} core logici · aggiornato alle ${new Date(data.time*1000).toLocaleTimeString("it-IT")}`;
+  $("adminNote").hidden=s.admin;
+}
+
+// ---------- dettaglio
+function headerFor(p, sub){
+  const ico=$("d-ico");
+  if(p.exe && iconState[p.exe]==="ok"){ ico.className="ico img"; ico.innerHTML=`<img src="${iconUrl(p.exe)}" alt="">`; }
+  else { ico.className="ico"; ico.textContent=(p.name[0]||"?").toUpperCase(); ico.style.background=COLORS[p.category]||"#777"; }
+  $("d-title").textContent=p.name; $("d-sub").textContent=sub;
+  $("drawer").classList.add("open");
+}
+const closeLabel = {"sì":"Si può chiudere","sconsigliato":"Meglio non chiudere","no":"Non chiudere: critico per Windows"};
+function explainBlock(p){
+  const txt = p.explain || p.summary || describe(p) || "Nessuna descrizione disponibile per questo eseguibile.";
+  return `${p.warning?`<div class="alert">⚠ ${esc(p.warning)}</div>`:""}
+  <div class="sec"><h3>Cosa fa / a cosa serve</h3><div class="explain">${esc(txt)}
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span class="close-badge close-${p.closable==="sì"?"si":p.closable}">${closeLabel[p.closable]||""}</span>
+      <a class="sub" href="https://www.google.com/search?q=${encodeURIComponent(p.name+" "+(p.company||"")+" processo cos'è")}" target="_blank" rel="noopener">Cerca online ↗</a>
+    </div></div></div>` + factsBlock(p);
+}
+function factsBlock(p){
+  if(!p.facts||!p.facts.length) return "";
+  return `<div class="sec"><h3>Contesto</h3><ul class="facts">${p.facts.map(([lvl,t])=>`<li class="${lvl}">${esc(t)}</li>`).join("")}</ul></div>`;
+}
+const ENGINES={"3D":"grafica 3D","VideoDecode":"decodifica video","VideoEncode":"codifica video","Copy":"copia","Compute_0":"calcolo","Compute_1":"calcolo","Cuda":"CUDA","VideoProcessing":"elab. video"};
+function resTiles(p){
+  return `
+    <div class="r"><b>${p.cpu.toFixed(1)}%</b><span>CPU</span></div>
+    <div class="r"><b>${fmtB(p.mem)}</b><span>RAM (working set)</span></div>
+    <div class="r"><b>${fmtB(p.private)}</b><span>Memoria privata</span></div>
+    <div class="r"><b>${(p.gpu||0).toFixed(1)}%</b><span>GPU${p.gpu>=0.1&&p.gpu_engine?" · "+esc(ENGINES[p.gpu_engine]||p.gpu_engine):""}</span></div>
+    <div class="r"><b>${fmtB(p.gpu_dedicated||0)}</b><span>Memoria GPU dedicata</span></div>
+    <div class="r"><b>${fmtB(p.gpu_shared||0)}</b><span>Memoria GPU condivisa</span></div>
+    <div class="r"><b>${fmtRate(p.io_read)}</b><span>Lettura disco</span></div>
+    <div class="r"><b>${fmtRate(p.io_write)}</b><span>Scrittura disco</span></div>
+    <div class="r"><b>${p.threads}</b><span>Thread</span></div>`;
+}
+function servicesBlock(svcs){
+  if(!svcs||!svcs.length) return "";
+  return `<div class="sec"><h3>Servizi ospitati (${svcs.length})</h3>${svcs.map(s=>`<div class="svc"><b>${esc(s.display)}</b> <span class="n">${esc(s.name)}</span>${s.description?`<p>${esc(s.description)}</p>`:""}</div>`).join("")}</div>`;
+}
+function fileBlock(p){
+  return `<div class="sec"><h3>File</h3><div class="kv">
+    <div>Descrizione</div><div>${esc(p.file_desc||"–")}</div>
+    <div>Azienda</div><div>${esc(p.company||"–")}</div>
+    <div>Prodotto</div><div>${esc(p.product||"–")}</div>
+    <div>Versione</div><div>${esc(p.version||"–")}</div>
+    <div>Percorso</div><div>${esc(p.exe||"–")}</div>
+    <div>Posizione</div><div>${esc(p.location)}</div></div></div>`;
+}
+
+function openGroup(name){
+  const items=data.processes.filter(p=>p.name.toLowerCase()===name);
+  if(!items.length) return closeDrawer();
+  const g=groups(items)[0]; selected={type:"group",name};
+  headerFor(g, `${items.length} istanze · ${g.category}`);
+  const svcs=items.flatMap(p=>p.services||[]);
+  $("d-body").innerHTML = explainBlock(g) + `
+  <div class="sec"><h3>Risorse totali</h3><div class="res">${resTiles(g)}</div></div>
+  <div class="sec"><h3>Istanze</h3><table><thead><tr><th>PID</th><th>Ruolo / servizi</th><th class="num">CPU</th><th class="num">GPU</th><th class="num">RAM</th></tr></thead><tbody>
+    ${items.sort((a,b)=>b.mem-a.mem).map(p=>`<tr class="inst" data-pid="${p.pid}"><td>${p.pid}</td><td class="sub">${esc((p.services||[]).map(s=>s.display).join(", ")||(p.windows||[])[0]||(p.role||"").split(":")[0]||(p.parent_name&&p.parent_name.toLowerCase()!==p.name.toLowerCase()?"Processo principale":"")||p.user||"")}</td><td class="num">${p.cpu.toFixed(1)}%</td><td class="num">${p.gpu>=0.1?p.gpu.toFixed(1)+"%":"–"}</td><td class="num">${fmtB(p.mem)}</td></tr>`).join("")}
+  </tbody></table></div>` + servicesBlock(svcs) + fileBlock(g);
+  $("d-body").querySelectorAll("tr.inst").forEach(tr=>tr.onclick=()=>openPid(+tr.dataset.pid));
+  render();
+}
+
+async function openPid(pid){
+  const p=data.processes.find(x=>x.pid===pid);
+  if(!p) return toast("Il processo non esiste più.");
+  selected={type:"pid",pid};
+  headerFor(p, `PID ${pid} · ${p.category}${p.user?" · utente "+p.user:""}`);
+  const started = p.started ? new Date(p.started*1000).toLocaleString("it-IT") : "–";
+  $("d-body").innerHTML = explainBlock(p) + `
+  <div class="sec"><h3>Risorse in uso</h3><div class="res" id="d-res"></div></div>
+  ${servicesBlock(p.services)}
+  <div class="sec"><h3>Esecuzione</h3><div class="kv" id="d-run">
+    <div>Avviato</div><div>${started}${p.started?` (da ${fmtDur(Date.now()/1000-p.started)})`:""}</div>
+    <div>Utente</div><div>${esc(p.user||"–")}</div>
+    <div>Caricamento…</div><div></div></div></div>
+  ${fileBlock(p)}
+  <div class="sec" id="d-net"></div>
+  <div class="sec" id="d-kill"><h3>Azioni</h3><button class="btn danger" id="killBtn">Termina processo</button></div>`;
+  updateRes(p);
+  $("killBtn").onclick = () => askKill(p);
+  render();
+  try{
+    const d = await (await fetch("/api/details?pid="+pid)).json();
+    if(!selected||selected.pid!==pid) return;
+    if(d.error){ $("d-run").innerHTML=`<div>Stato</div><div>${esc(d.error)}</div>`; return; }
+    const link = x => `<a data-pid="${x.pid}">${esc(x.name||"processo protetto")} (${x.pid})</a>`;
+    $("d-run").innerHTML = `
+      <div>Avviato</div><div>${started}${p.started?` (da ${fmtDur(Date.now()/1000-p.started)})`:""}</div>
+      <div>Utente</div><div>${esc(p.user||"–")}</div>
+      <div>Priorità</div><div>${esc(d.priority)}</div>
+      <div>Tempo CPU totale</div><div>${d.cpu_time}s</div>
+      <div>Handle</div><div>${p.handles}</div>
+      <div>Avviato da</div><div class="list">${d.parent?link(d.parent):"–"}</div>
+      <div>Processi figli</div><div class="list">${d.children.length?d.children.map(link).join(", "):"nessuno"}</div>
+      <div>Cartella di lavoro</div><div>${esc(d.cwd||"–")}</div>`;
+    if(d.cmdline) $("d-run").insertAdjacentHTML("afterend",`<div style="margin-top:10px"><div class="sub" style="margin-bottom:4px">Riga di comando</div><code>${esc(d.cmdline)}</code></div>`);
+    $("d-run").querySelectorAll("a[data-pid]").forEach(a=>a.onclick=()=>openPid(+a.dataset.pid));
+    $("d-net").innerHTML = `<h3>Connessioni di rete (${d.connection_count})</h3>` + (d.connections.length
+      ? `<div class="conn"><b class="sub">Locale</b><b class="sub">Remoto</b><b class="sub">Stato</b>${d.connections.map(c=>`<div>${esc(c.local)}</div><div>${esc(c.remote||"–")}</div><div>${esc(c.status)}</div>`).join("")}</div>`
+      : `<div class="sub">Nessuna connessione di rete aperta.</div>`);
+  }catch(e){}
+}
+function updateRes(p){
+  const el=$("d-res"); if(!el) return;
+  el.innerHTML=resTiles(p);
+}
+function askKill(p){
+  const warn = p.closable==="no" ? "<b>Attenzione:</b> è un processo critico, chiuderlo può bloccare o riavviare Windows. " : p.closable==="sconsigliato" ? "Questo processo è utile al sistema: chiuderlo può causare malfunzionamenti. " : "";
+  $("d-kill").innerHTML=`<h3>Azioni</h3><div class="explain">${warn}Terminare <b>${esc(p.name)}</b> (PID ${p.pid})? Eventuali dati non salvati andranno persi.
+    <div style="margin-top:10px;display:flex;gap:8px"><button class="btn danger solid" id="kYes">Sì, termina</button><button class="btn" id="kNo">Annulla</button></div></div>`;
+  $("kNo").onclick=()=>openPid(p.pid);
+  $("kYes").onclick=async()=>{
+    const r=await (await fetch("/api/kill?pid="+p.pid,{method:"POST"})).json();
+    toast(r.message); if(r.ok) closeDrawer();
+  };
+}
+
+// ---------- test di rete
+async function openNetwork(){
+  selected={type:"net"};
+  const ico=$("d-ico"); ico.className="ico"; ico.textContent="🌐"; ico.style.background="#0e9f8e";
+  $("d-title").textContent="Test di rete"; $("d-sub").textContent="Stabilità della connessione e confronto dei server DNS";
+  $("drawer").classList.add("open");
+  $("d-body").innerHTML=`<div class="explain">Test in corso: circa 10 secondi e meno di 15 KB di traffico. Evita download pesanti nel frattempo, altrimenti il jitter risulta più alto del reale.</div>`;
+  render();
+  let r;
+  try{ r=await (await fetch("/api/network")).json(); }
+  catch(e){ if(selected?.type==="net") $("d-body").innerHTML=`<div class="alert">Test non riuscito: il server non risponde.</div>`; return; }
+  if(selected?.type!=="net") return;
+  const ms=v=>v==null?"–":v.toFixed(1)+" ms";
+  const a=r.adapter||{};
+  const duplex=a.duplex||"";
+  $("d-body").innerHTML=`
+  <div class="sec"><h3>Stabilità della connessione</h3>
+    <ul class="facts"><li class="${r.stability_verdict[0]}">${esc(r.stability_verdict[1])}</li></ul>
+    <table style="margin-top:8px"><thead><tr><th>Destinazione</th><th class="num">Persi</th><th class="num">Min</th><th class="num">Media</th><th class="num">Max</th><th class="num">Jitter</th></tr></thead><tbody>
+    ${r.stability.map(s=>`<tr><td>${esc(s.label)}<div class="sub">${s.ip}</div></td><td class="num ${s.lost?"hot":""}">${s.lost}/${s.sent}</td><td class="num">${ms(s.min)}</td><td class="num">${ms(s.avg)}</td><td class="num">${ms(s.max)}</td><td class="num ${s.jitter>15?"hot":""}">${ms(s.jitter)}</td></tr>`).join("")}
+    </tbody></table></div>
+  <div class="sec"><h3>Server DNS, dal più veloce</h3>
+    <ul class="facts"><li class="${r.dns_verdict[0]}">${esc(r.dns_verdict[1])}</li></ul>
+    <table style="margin-top:8px"><thead><tr><th>#</th><th>Server</th><th class="num">Media</th><th class="num">Mediana</th><th class="num">Max</th><th class="num">Falliti</th></tr></thead><tbody>
+    ${[...r.dns].sort((x,y)=>(x.rank||99)-(y.rank||99)).map(d=>`<tr class="${d.current?"sel":""}" style="cursor:default"><td>${d.rank||"–"}</td><td>${esc(d.label)}<div class="sub">${d.ip}</div></td><td class="num">${ms(d.avg)}</td><td class="num">${ms(d.median)}</td><td class="num">${ms(d.max)}</td><td class="num ${d.failed?"hot":""}">${d.failed}</td></tr>`).join("")}
+    </tbody></table></div>
+  ${a.iface?`<div class="sec"><h3>Scheda di rete</h3><div class="kv">
+    <div>Interfaccia</div><div>${esc(a.iface)}</div>
+    <div>Collegamento</div><div>${a.speed>=1000?(a.speed/1000)+" Gbit/s":a.speed+" Mbit/s"}${duplex?" · "+esc(duplex)+" duplex":""}</div>
+    <div>Errori ricezione / invio</div><div class="${a.errin+a.errout?"hot":""}">${a.errin} / ${a.errout}</div>
+    <div>Pacchetti scartati</div><div class="${a.dropin+a.dropout?"hot":""}">${a.dropin} / ${a.dropout}</div>
+    <div>Dall'accensione</div><div>↓ ${fmtB(a.rx_total)} · ↑ ${fmtB(a.tx_total)}</div></div></div>`:""}
+  <div class="sec"><h3>Come leggere i numeri</h3><ul class="facts">${r.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>
+    <div class="sub" style="margin-top:8px">Durata ${r.duration} s · traffico generato circa ${r.traffic_kb} KB · ${new Date(r.time*1000).toLocaleTimeString("it-IT")}</div></div>
+  <div class="sec"><button class="btn" id="netAgain">↻ Ripeti il test</button></div>`;
+  $("netAgain").onclick=openNetwork;
+}
+$("nettest").onclick=openNetwork;
+
+// ---------- schede
+let view="proc";
+const VIEWS=["proc","health","audit","clean","tools","journal"];
+function setView(v){
+  if(!VIEWS.includes(v)) v="proc";
+  view=v;
+  VIEWS.forEach(x=>{ $("view-"+x).hidden = x!==v; });
+  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on", t.dataset.view===v));
+  ({health:()=>{ loadHealth(); loadHistory(); }, audit:loadAudit, clean:()=>{ loadClean(); loadBig(); }, tools:loadTools, journal:loadJournal})[v]?.();
+  try{ localStorage.setItem("monitor.view", v); }catch(e){}
+}
+document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>setView(t.dataset.view));
+$("hbadge").onclick=()=>setView("health");
+
+// ---------- salute del sistema
+let health=null, healthTimer=null, shownReport=null, reportData=null, reportCat="all", showMinor=false, lastJobState=null;
+const fmtTs = t => t ? new Date(t*1000).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "–";
+const fmtIso = s => s ? new Date(s).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}) : "–";
+try{ const l=localStorage.getItem("crash.lang"); if(l) $("h-lang").value=l; }catch(e){}
+$("h-lang").onchange=()=>{ try{ localStorage.setItem("crash.lang",$("h-lang").value); }catch(e){} };
+$("h-mode").onchange=()=>{ $("h-windbg-l").hidden = $("h-mode").value!=="full"; };
+$("h-run").onclick=async()=>{
+  const q=new URLSearchParams({mode:$("h-mode").value, days:$("h-days").value, lang:$("h-lang").value, windbg:$("h-windbg").checked?"install":"skip"});
+  $("h-run").disabled=true;
+  try{
+    const r=await (await fetch("/api/health/run?"+q,{method:"POST"})).json();
+    if(!r.ok) toast(r.message||"Impossibile avviare l'analisi.");
+  }catch(e){ toast("Server non raggiungibile."); }
+  loadHealth();
+};
+$("h-reports").onchange=()=>loadReport($("h-reports").value);
+
+async function loadHealth(){
+  clearTimeout(healthTimer);
+  try{ health=await (await fetch("/api/health")).json(); renderHealth(); }catch(e){}
+  const st=health?.job?.state;
+  if(view==="health") healthTimer=setTimeout(loadHealth, ["starting","running","cancelling"].includes(st)?1500:15000);
+}
+
+function renderHealth(){
+  const s=health.sentinel, order=["gpu","whea","crash","bsod"];
+  $("h-cards").innerHTML = s.ok===false && s.error ? `<div class="alert">Registro di sistema non leggibile: ${esc(s.error)}</div>` : order.map(k=>{
+    const c=s.cats[k]; if(!c) return "";
+    return `<div class="hcard ${c.boot?"bad":""}"><div class="sub">${esc(c.label)}</div><div class="n">${c.boot}</div>
+      <div class="sub" style="font-size:12px">dall'avvio · ${c.week} negli ultimi 7 giorni${c.last?` · ultimo ${fmtTs(c.last)}`:""}</div></div>`;
+  }).join("");
+  const rec=(s.recent||[]).slice(0,10);
+  $("h-recent").innerHTML = rec.length ? `<div class="tbl-wrap"><table><thead><tr><th>Quando</th><th>Tipo</th><th>Origine</th><th>Messaggio</th></tr></thead><tbody>
+    ${rec.map(r=>`<tr><td style="white-space:nowrap">${fmtTs(r.ts)}${r.since_boot?' <span class="sev HIGH">dopo l\'avvio</span>':""}</td><td>${esc(r.label)}</td><td style="white-space:nowrap">${esc(r.provider)} ${r.id}</td><td class="sub">${esc(r.msg||"(nessun messaggio)")}</td></tr>`).join("")}
+    </tbody></table></div><div class="sub" style="margin-top:6px">Aggiornato alle ${fmtTs(s.updated)}. Mostrati gli ultimi 10 eventi degli ultimi 7 giorni.</div>`
+    : `<div class="sub">Nessun evento critico negli ultimi 7 giorni.</div>`;
+
+  // analisi in corso
+  const j=health.job, running = j && ["starting","running","cancelling"].includes(j.state);
+  $("h-run").disabled = !!running;
+  let html="";
+  if(j){
+    const el=Math.round(((j.finished||Date.now()/1000)-j.started));
+    const pct = j.state==="done" ? 100 : Math.round(100*(j.step||0)/(j.total||8));
+    const label={starting:"In attesa dell'autorizzazione",running:"In corso",cancelling:"Interruzione…",done:"Completata",error:"Errore",cancelled:"Annullata"}[j.state]||j.state;
+    html = `<div class="prog"><i style="width:${pct}%"></i></div>
+      <div class="ctl" style="justify-content:space-between"><div><b>${label}</b> · ${j.mode==="full"?"analisi completa":"analisi rapida"} · ${fmtDur(el)}${j.text?` · <span class="sub">${esc(j.text)}${j.state==="running"?` (passo ${j.step}/${j.total})`:""}</span>`:""}</div>
+      ${j.state==="running"?`<button class="btn danger" id="h-cancel">Interrompi</button>`:""}</div>
+      ${j.message?`<div class="${j.state==="error"?"alert":"notice"}" style="margin:8px 0 0">${esc(j.message)}</div>`:""}`;
+  }
+  $("h-job").innerHTML=html;
+  if($("h-cancel")) $("h-cancel").onclick=async()=>{ const r=await (await fetch("/api/health/cancel",{method:"POST"})).json(); toast(r.message); loadHealth(); };
+
+  // report salvati
+  const reps=health.reports||[];
+  $("h-report-panel").hidden=!reps.length;
+  const sel=$("h-reports"), cur=sel.value;
+  sel.innerHTML = reps.map(r=>`<option value="${esc(r.id)}">${fmtIso(r.generated)} · ${r.mode==="full"?"completa":"rapida"} · ${r.days} gg · ${r.lang.toUpperCase()}${r.high?` · ${r.high} gravi`:""}</option>`).join("");
+  const justDone = j && j.state==="done" && lastJobState && lastJobState!=="done";
+  lastJobState = j?.state || null;
+  const want = justDone ? j.id : (cur && reps.some(r=>r.id===cur) ? cur : reps[0]?.id);
+  if(want){ sel.value=want; if(want!==shownReport) loadReport(want); }
+}
+
+async function loadReport(id){
+  shownReport=id; reportCat="all"; showMinor=false;
+  try{ reportData=await (await fetch("/api/health/report?id="+encodeURIComponent(id))).json(); }catch(e){ reportData=null; }
+  renderReport();
+}
+
+function tableFrom(rows){
+  if(!rows||!rows.length) return `<div class="sub">Nessun dato.</div>`;
+  const cols=Object.keys(rows[0]).filter(c=>c!=="Search");
+  const g=rows[0].Search!==undefined;
+  const fmt=v=> v==null ? "" : (typeof v==="string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v)) ? fmtIso(v) : String(v);
+  return `<div class="tbl-wrap"><table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join("")}${g?"<th></th>":""}</tr></thead><tbody>
+    ${rows.map(r=>`<tr>${cols.map(c=>`<td>${esc(fmt(r[c]))}</td>`).join("")}${g?`<td>${r.Search?`<a href="https://www.google.com/search?q=${encodeURIComponent(r.Search)}" target="_blank" rel="noopener">Google ↗</a>`:""}</td>`:""}</tr>`).join("")}
+  </tbody></table></div>`;
+}
+
+function renderReport(){
+  const r=reportData, el=$("h-report");
+  if(!r||!r.findings){ el.innerHTML=`<div class="alert">Report non leggibile.</div>`; return; }
+  const cats=r.cats||{};
+  const evs=(r.events||[]).filter(e=>(reportCat==="all"||e.cat===reportCat)&&(showMinor||e.sev!=="low"));
+  const lbl=r.labels||{};
+  el.innerHTML=`
+    <div class="sub" style="margin-top:6px">${esc(r.computer)} · ${esc(r.model)} · ${fmtIso(r.generated)} · ultimi ${r.days} giorni · ${r.mode==="full"?"analisi completa":"analisi rapida"} · durata ${fmtDur(r.duration||0)} · Crash Analyzer ${esc(r.version)}</div>
+    <div class="main-hyp">${esc(r.main)}</div>
+    <div class="ctl" style="margin-bottom:12px">
+      <a class="btn" href="/api/health/file?id=${encodeURIComponent(r.id)}&name=REPORT.html" target="_blank" rel="noopener">Apri il report completo ↗</a>
+      <a class="btn" href="/api/health/file?id=${encodeURIComponent(r.id)}&name=REPORT.txt" target="_blank" rel="noopener">Versione testo</a>
+      <button class="btn" id="h-open">📁 Apri cartella / ZIP da inviare</button>
+    </div>
+    <div class="ctl" style="margin-bottom:12px">${(r.kpis||[]).map(k=>`<span class="chip" style="cursor:default"><span class="dot" style="background:${esc(k.color)}"></span><b>${k.count}</b>&nbsp;${esc(k.label)}</span>`).join("")}</div>
+    <div class="sec"><h3>Risultati e cosa fare (${r.findings.length})</h3>
+      ${r.findings.map(f=>`<div class="find ${esc(f.sev)}"><span class="sev ${esc(f.sev)}">${esc(lbl[f.sev]||f.sev)}</span><b>${esc(f.title)}</b>
+        <p class="sub">${esc(f.detail)}</p><p><b>Cosa fare:</b> ${esc(f.action)}</p>
+        <div class="ctl" style="font-size:12.5px">${f.link&&cats[f.link]?`<a href="#" data-cat="${esc(f.link)}">Mostra ${cats[f.link].count} eventi collegati ↓</a>`:""}${f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">Cerca su Google ↗</a>`:""}</div></div>`).join("")}
+    </div>
+    ${(r.gpuLinks||[]).length?`<div class="sec"><h3>Collegamento PCIe della scheda video</h3>${tableFrom(r.gpuLinks)}</div>`:""}
+    ${(r.whea||[]).length?`<div class="sec"><h3>Errori hardware WHEA per dispositivo</h3>${tableFrom(r.whea)}</div>`:""}
+    ${(r.windbg||[]).length?`<div class="sec"><h3>Analisi WinDbg dei dump</h3>${tableFrom(r.windbg)}</div>`:""}
+    ${r.tests&&Object.keys(r.tests).length?`<div class="sec"><h3>Test eseguiti</h3><div class="kv">${Object.entries(r.tests).map(([k,v])=>`<div>${esc(k)}</div><div>${esc(v)}</div>`).join("")}</div></div>`:""}
+    <div class="sec" id="h-events"><h3>Eventi (dal più recente)</h3>
+      <div class="ctl" style="margin-bottom:8px">
+        <button class="chip ${reportCat==="all"?"on":""}" data-cat="all">Tutti</button>
+        ${Object.entries(cats).filter(([k,c])=>c.count).map(([k,c])=>`<button class="chip ${reportCat===k?"on":""}" data-cat="${esc(k)}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.label)} ${c.count}</button>`).join("")}
+        <label class="sub"><input type="checkbox" id="h-minor" ${showMinor?"checked":""}> mostra anche gli eventi minori</label>
+      </div>
+      ${evs.length?`<div class="tbl-wrap"><table><thead><tr><th>Quando</th><th>Categoria</th><th>Evento</th><th></th></tr></thead><tbody>
+        ${evs.slice(0,300).map(e=>`<tr><td style="white-space:nowrap">${fmtIso(e.when)}</td><td style="white-space:nowrap"><span class="dot" style="background:${esc(cats[e.cat]?.color||"#888")}"></span>${esc(cats[e.cat]?.label||e.cat)}</td>
+          <td><b>${esc(e.title)}</b>${e.detail?`<div class="sub" style="font-size:12px">${esc(e.detail)}</div>`:""}</td><td>${e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">Google ↗</a>`:""}</td></tr>`).join("")}
+      </tbody></table></div>${evs.length>300?`<div class="sub" style="margin-top:6px">Mostrati 300 eventi su ${evs.length}: il report completo li contiene tutti.</div>`:""}`
+      :`<div class="sub">Nessun evento ${showMinor?"":"importante "}in questa categoria.</div>`}
+    </div>`;
+  el.querySelectorAll("[data-cat]").forEach(a=>a.onclick=ev=>{ ev.preventDefault(); reportCat=a.dataset.cat; renderReport(); $("h-events").scrollIntoView({behavior:"smooth"}); });
+  $("h-minor").onchange=()=>{ showMinor=$("h-minor").checked; renderReport(); };
+  $("h-open").onclick=async()=>{ await fetch("/api/health/open?id="+encodeURIComponent(r.id),{method:"POST"}); };
+}
+// ---------- utilità comuni
+async function post(url, body){
+  const r=await fetch(url,{method:"POST",headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined});
+  return r.json();
+}
+function modal(title, html, okLabel="Conferma", cancelLabel="Annulla"){
+  return new Promise(resolve=>{
+    const bg=document.createElement("div"); bg.className="modal-bg";
+    bg.innerHTML=`<div class="modal" role="dialog" aria-modal="true"><h3>${esc(title)}</h3><div>${html}</div>
+      <div class="ctl" style="justify-content:flex-end;margin-top:16px">${cancelLabel?`<button class="btn" data-r="0">${esc(cancelLabel)}</button>`:""}<button class="btn primary" data-r="1">${esc(okLabel)}</button></div></div>`;
+    document.body.appendChild(bg);
+    const done=ok=>{ resolve(ok?bg:null); setTimeout(()=>bg.remove(),0); };
+    bg.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>done(b.dataset.r==="1"));
+    bg.addEventListener("click",e=>{ if(e.target===bg) done(false); });
+    bg.querySelector("[data-r='1']").focus();
+  });
+}
+function linkHtml(l){
+  return /^https:\/\//.test(l.uri) ? `<a class="linkbtn" href="${esc(l.uri)}" target="_blank" rel="noopener">${esc(l.label)} ↗</a>`
+    : `<button class="linkbtn" data-uri="${esc(l.uri)}">${esc(l.label)} ↗</button>`;
+}
+function wireLinks(root){ root.querySelectorAll("[data-uri]").forEach(b=>b.onclick=()=>post("/api/open",{uri:b.dataset.uri})); }
+const fmtDate = t => new Date(t*1000).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+
+// ---------- storico della sentinella (barre impilate per giorno + segnaposto del diario)
+let histData=null, histTable=false;
+const SERIES=["gpu","whea","crash","bsod"];
+let tipEl=null;
+function tip(html, x, y){
+  if(!tipEl){ tipEl=document.createElement("div"); tipEl.className="viz-tip"; document.body.appendChild(tipEl); }
+  if(html==null){ tipEl.hidden=true; return; }
+  tipEl.innerHTML=html; tipEl.hidden=false;
+  const w=tipEl.offsetWidth, h=tipEl.offsetHeight;
+  tipEl.style.left=Math.min(window.innerWidth-w-8, x+14)+"px";
+  tipEl.style.top=Math.max(8, Math.min(window.innerHeight-h-8, y-h/2))+"px";
+}
+async function loadHistory(){
+  $("hist").innerHTML=`<div class="sub">Lettura dello storico…</div>`;
+  try{ histData=await (await fetch("/api/health/history?days="+$("hist-days").value)).json(); }catch(e){ histData=null; }
+  renderHist();
+}
+$("hist-days").onchange=loadHistory;
+$("hist-table-btn").onclick=()=>{ histTable=!histTable; $("hist-table-btn").textContent=histTable?"Mostra il grafico":"Mostra come tabella"; renderHist(); };
+window.addEventListener("resize",()=>{ if(view==="health"&&histData&&!histTable) renderHist(); });
+function renderHist(){
+  const el=$("hist"), d=histData;
+  if(!d||!d.dates){ el.innerHTML=`<div class="sub">Storico non disponibile.</div>`; return; }
+  const n=d.dates.length, tot=d.dates.map((_,i)=>SERIES.reduce((s,k)=>s+d.series[k][i],0));
+  const dayLabel=s=>new Date(s+"T12:00").toLocaleDateString("it-IT",{weekday:"short",day:"2-digit",month:"2-digit"});
+  const markersByDay={};
+  (d.markers||[]).forEach(m=>{ const k=new Date(m.ts*1000).toLocaleDateString("sv-SE"); (markersByDay[k]=markersByDay[k]||[]).push(m); });
+  const legend=`<div class="legend">${SERIES.map((k,i)=>`<span><i style="background:var(--s${i+1})"></i>${esc(d.labels[k])} <b>${d.series[k].reduce((a,b)=>a+b,0)}</b></span>`).join("")}
+    <span><i style="background:none;border-left:2px dashed var(--mark);width:0;height:12px;border-radius:0"></i>modifica o nota del Diario</span></div>`;
+  if(histTable){
+    const rows=d.dates.map((s,i)=>({s,i})).filter(r=>tot[r.i]||markersByDay[r.s]).reverse();
+    el.innerHTML=legend+(rows.length?`<div class="tbl-wrap"><table><thead><tr><th>Giorno</th>${SERIES.map(k=>`<th class="num">${esc(d.labels[k])}</th>`).join("")}<th class="num">Totale</th><th>Diario</th></tr></thead><tbody>
+      ${rows.map(({s,i})=>`<tr><td>${dayLabel(s)}</td>${SERIES.map(k=>`<td class="num">${d.series[k][i]||""}</td>`).join("")}<td class="num"><b>${tot[i]||""}</b></td><td class="sub">${(markersByDay[s]||[]).map(m=>esc(m.title)).join("; ")}</td></tr>`).join("")}
+      </tbody></table></div>`:`<div class="sub">Nessun evento critico nel periodo.</div>`);
+    return;
+  }
+  const W=Math.max(320, el.clientWidth), H=230, L=30, R=8, T=14, B=24;
+  const max=Math.max(4, ...tot), step=Math.ceil(max/4), top=step*4;
+  const band=(W-L-R)/n, bw=Math.max(1.5, Math.min(18, band-2)), y=v=>T+(H-T-B)*(1-v/top);
+  let svg=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Eventi critici al giorno negli ultimi ${n} giorni">`;
+  for(let v=0; v<=top; v+=step) svg+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="1"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="var(--axis)">${v}</text>`;
+  const every=Math.ceil(n/8);
+  d.dates.forEach((s,i)=>{ if(i%every===0||i===n-1) svg+=`<text x="${L+band*i+band/2}" y="${H-6}" text-anchor="middle" font-size="11" fill="var(--axis)">${new Date(s+"T12:00").toLocaleDateString("it-IT",{day:"2-digit",month:"2-digit"})}</text>`; });
+  d.dates.forEach((s,i)=>{
+    let acc=0; const x=L+band*i+(band-bw)/2;
+    const segs=SERIES.map((k,si)=>({v:d.series[k][i],si})).filter(o=>o.v);
+    segs.forEach((o,j)=>{
+      const y0=y(acc), y1=y(acc+o.v); acc+=o.v;
+      const gap=j<segs.length-1?1:0, hgt=Math.max(1,y0-y1-gap);
+      if(j===segs.length-1){ const r=Math.min(3,bw/2,hgt); svg+=`<path d="M${x},${y0} V${y1+r} Q${x},${y1} ${x+r},${y1} H${x+bw-r} Q${x+bw},${y1} ${x+bw},${y1+r} V${y0} Z" fill="var(--s${o.si+1})"/>`; }
+      else svg+=`<rect x="${x}" y="${y0-hgt}" width="${bw}" height="${hgt}" fill="var(--s${o.si+1})"/>`;
+    });
+  });
+  (d.markers||[]).forEach(m=>{
+    const k=new Date(m.ts*1000).toLocaleDateString("sv-SE"), i=d.dates.indexOf(k); if(i<0) return;
+    const x=L+band*i+band/2;
+    svg+=`<line x1="${x}" x2="${x}" y1="${T}" y2="${H-B}" stroke="var(--mark)" stroke-width="1.5" stroke-dasharray="4 3" opacity=".7"/><circle cx="${x}" cy="${T}" r="4" fill="var(--panel)" stroke="var(--mark)" stroke-width="2"/>`;
+  });
+  svg+=`<rect id="hist-hl" x="0" y="${T}" width="${band}" height="${H-T-B}" fill="var(--text)" opacity="0" pointer-events="none"/>`;
+  d.dates.forEach((s,i)=>{ svg+=`<rect class="hit" data-i="${i}" x="${L+band*i}" y="0" width="${band}" height="${H}" fill="transparent"/>`; });
+  svg+="</svg>";
+  el.innerHTML=legend+svg+(max===4&&!tot.some(Boolean)?`<div class="sub">Nessun evento critico nel periodo.</div>`:"");
+  const hl=el.querySelector("#hist-hl");
+  el.querySelectorAll(".hit").forEach(r=>{
+    r.addEventListener("mousemove",e=>{
+      const i=+r.dataset.i, s=d.dates[i];
+      hl.setAttribute("x",L+band*i); hl.setAttribute("opacity",".06");
+      tip(`<b>${dayLabel(s)}</b>${SERIES.map((k,si)=>`<div class="row"><span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--s${si+1});margin-right:6px"></i>${esc(d.labels[k])}</span><b>${d.series[k][i]}</b></div>`).join("")}
+        ${(markersByDay[s]||[]).map(m=>`<div class="sub" style="margin-top:6px;border-top:1px solid var(--line);padding-top:4px">✎ ${esc(m.title)}</div>`).join("")}`, e.clientX, e.clientY);
+    });
+    r.addEventListener("mouseleave",()=>{ hl.setAttribute("opacity","0"); tip(null); });
+  });
+}
+
+// ---------- ottimizzazione
+let auditData=null, auditTimer=null, actIndex=[];
+const ST={ok:["✓","A posto"],info:["ℹ","Da valutare"],warn:["⚠","Consigliato"],bad:["✖","Problema"]};
+async function loadAudit(){
+  clearTimeout(auditTimer);
+  try{ auditData=await (await fetch("/api/audit")).json(); renderAudit(); }catch(e){}
+  if(auditData?.running) auditTimer=setTimeout(loadAudit,1500);
+}
+$("a-refresh").onclick=async()=>{ await post("/api/audit/refresh"); auditData&&(auditData.running=true); renderAudit(); setTimeout(loadAudit,800); };
+$("a-showok").onchange=renderAudit;
+function renderAudit(){
+  const a=auditData; if(!a) return;
+  const c=a.counts||{}, todo=(c.warn||0)+(c.bad||0);
+  $("tabAuditCnt").hidden=!todo; $("tabAuditCnt").textContent=todo;
+  if(view!=="audit") return;
+  $("a-counts").innerHTML = a.running && !a.items.length ? `<span class="sub">Controllo in corso (10-20 secondi)…</span>` :
+    ["bad","warn","info","ok"].map(s=>`<span class="st ${s}">${ST[s][0]} ${c[s]||0} ${ST[s][1].toLowerCase()}</span>`).join("")
+    + `<span class="sub">${a.running?"· aggiornamento in corso…":a.updated?"· controllato alle "+new Date(a.updated*1000).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"}):""}</span>`
+    + (a.error?`<span class="alert" style="margin:0">${esc(a.error)}</span>`:"");
+  const showOk=$("a-showok").checked; actIndex=[];
+  $("a-groups").innerHTML=(a.groups||[]).map(g=>{
+    const items=a.items.filter(i=>i.group===g && (showOk||i.status!=="ok"));
+    const extra = g==="Avvio automatico" ? startupTable(a.startup||[]) : "";
+    if(!items.length && !extra) return "";
+    const okHidden=a.items.filter(i=>i.group===g&&i.status==="ok").length;
+    return `<section class="panel"><h2>${esc(g)}</h2>${!items.length?`<div class="sub">Tutto a posto${okHidden?` (${okHidden} voci)`:""}.</div>`:""}
+      ${items.map(i=>`<div class="chk-row"><div><span class="st ${i.status}">${ST[i.status][0]} ${ST[i.status][1]}</span></div>
+        <div><div class="t">${esc(i.title)}</div>${i.value?`<div class="v">${esc(i.value)}</div>`:""}<div class="why">${esc(i.why)}</div></div>
+        <div class="acts">${i.actions.map(ac=>{ actIndex.push({...ac,item:i.title}); return `<button class="btn${ac.recommended&&i.status!=="ok"?" primary":""}" data-a="${actIndex.length-1}">${esc(ac.label)}${ac.admin?'<span class="adm" title="Richiede l\'autorizzazione di amministratore (UAC)">UAC</span>':""}</button>`; }).join("")}
+          ${i.links.map(linkHtml).join("")}</div></div>`).join("")}${extra}</section>`;
+  }).join("");
+  $("a-groups").querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>runActions([actIndex[+b.dataset.a]]));
+  $("a-groups").querySelectorAll("[data-su]").forEach(b=>b.onclick=()=>{
+    const s=(a.startup||[])[+b.dataset.su];
+    runActions([{id:"startup.toggle",label:`${s.enabled?"Disattiva":"Attiva"} all'avvio: ${s.name}`,params:{scope:s.scope,name:s.name,folder:!!s.folder,enable:!s.enabled},admin:s.admin,confirm:""}], !s.admin);
+  });
+  wireLinks($("a-groups"));
+}
+function startupTable(list){
+  if(!list.length) return "";
+  return `<details style="margin-top:10px" ${view==="audit"&&document.querySelector("#a-groups details[open]")?"open":""}><summary class="sub" style="cursor:pointer;padding:6px 0">Tutti i programmi all'avvio (${list.length}) · attiva o disattiva</summary>
+    <div class="tbl-wrap"><table><thead><tr><th></th><th>Programma</th><th>Comando</th><th>Per</th></tr></thead><tbody>
+    ${list.map((s,i)=>`<tr><td><button class="switch ${s.enabled?"on":""}" data-su="${i}" title="${s.enabled?"Attivo: clic per disattivare":"Disattivato: clic per attivare"}" aria-pressed="${!!s.enabled}"></button></td>
+      <td><b>${esc(s.name)}</b>${s.exists===false?' <span class="st warn">file mancante</span>':""}${s.signature&&s.signature!=="Valid"&&s.exists?` <span class="st warn">${s.signature==="NotSigned"?"non firmato":"firma non valida"}</span>`:""}</td>
+      <td class="sub" style="max-width:420px;word-break:break-all">${esc(s.command)}</td><td style="white-space:nowrap">${s.scope==="HKCU"?"questo utente":"tutti gli utenti"}${s.admin?'<span class="adm">UAC</span>':""}</td></tr>`).join("")}
+    </tbody></table></div></details>`;
+}
+async function runActions(list, skipConfirm=false){
+  if(!list.length) return;
+  const admin=list.some(a=>a.admin), notes=list.map(a=>a.confirm).filter(Boolean);
+  if(!skipConfirm){
+    const ok=await modal(list.length===1?list[0].label:`Applicare ${list.length} modifiche?`,
+      `${list.length>1?`<ul>${list.map(a=>`<li>${esc(a.label)}${a.item?` <span class="sub">(${esc(a.item)})</span>`:""}</li>`).join("")}</ul>`:""}
+       ${notes.map(n=>`<div class="notice" style="margin:8px 0">${esc(n)}</div>`).join("")}
+       <p class="sub">${admin?"Windows chiederà l'autorizzazione di amministratore (una sola volta per tutte le modifiche). ":""}Il valore attuale viene salvato nel Diario: potrai annullare la modifica da lì.</p>`, "Applica");
+    if(!ok) return;
+  }
+  toast(admin?"In attesa dell'autorizzazione di Windows…":"Applicazione in corso…");
+  let r;
+  try{ r=await post("/api/actions/run",{items:list.map(a=>({id:a.id,params:a.params}))}); }catch(e){ toast("Server non raggiungibile."); return; }
+  const res=r.results||[], bad=res.filter(x=>!x.ok);
+  if(bad.length) await modal("Alcune modifiche non sono riuscite", bad.map(b=>`<div class="alert" style="margin:6px 0">${esc(b.msg||b.id)}</div>`).join(""), "OK", null);
+  else toast(res.length===1?"Modifica applicata. Puoi annullarla dal Diario.":`${res.length} modifiche applicate. Puoi annullarle dal Diario.`);
+  if(auditData) auditData.running=true;
+  setTimeout(loadAudit,1200);
+}
+$("a-apply").onclick=async()=>{
+  const a=auditData; if(!a||!a.items) return;
+  const all=[]; a.items.filter(i=>i.status!=="ok").forEach(i=>i.actions.forEach(ac=>all.push({...ac,item:i.title,status:i.status})));
+  if(!all.length){ toast("Non c'è niente da applicare."); return; }
+  const bg=await modal("Applica le modifiche consigliate",
+    `<p class="sub" style="margin-top:0">Selezionate quelle consigliate per questo PC. Le altre sono scelte personali: spuntale solo se ti servono.</p>
+     ${all.map((ac,i)=>`<label class="opt"><input type="checkbox" data-pick="${i}" ${ac.recommended?"checked":""}><span><b>${esc(ac.label)}</b>${ac.admin?'<span class="adm">UAC</span>':""}<br><span class="sub">${esc(ac.item)}</span>${ac.confirm?`<br><span class="sub">⚠ ${esc(ac.confirm)}</span>`:""}</span></label>`).join("")}`, "Applica le selezionate");
+  if(!bg) return;
+  const picked=[...bg.querySelectorAll("[data-pick]")].filter(c=>c.checked).map(c=>all[+c.dataset.pick]);
+  runActions(picked, true);
+};
+
+// ---------- pulizia
+let cleanData=null, cleanTimer=null, cleanSel=new Set();
+async function loadClean(){
+  clearTimeout(cleanTimer);
+  try{ cleanData=await (await fetch("/api/cleanup")).json(); renderClean(); }catch(e){}
+  if(cleanData?.scanning||cleanData?.busy) cleanTimer=setTimeout(loadClean,2000);
+}
+$("c-rescan").onclick=async()=>{ await post("/api/cleanup/scan"); cleanData&&(cleanData.scanning=true); renderClean(); setTimeout(loadClean,1500); };
+$("c-rec").onclick=()=>{ cleanSel=new Set((cleanData?.items||[]).filter(i=>i.recommended&&!i.open&&i.size).map(i=>i.id)); renderClean(); };
+function renderClean(){
+  const c=cleanData; if(!c||view!=="clean") return;
+  $("c-total").textContent = c.items.length ? fmtB(c.total) : "…";
+  $("c-status").textContent = c.busy ? "Pulizia in corso…" : c.scanning ? "Calcolo delle dimensioni in corso (fino a un minuto)…" : c.updated ? "Calcolato alle "+new Date(c.updated*1000).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"}) : "";
+  const groups=[...new Set(c.items.map(i=>i.group))];
+  $("c-groups").innerHTML=groups.map(g=>`<section class="panel"><h2>${esc(g)}</h2>
+    ${c.items.filter(i=>i.group===g).map(i=>`<div class="chk-row" style="grid-template-columns:28px 1fr auto">
+      <div>${i.open?"":`<input type="checkbox" data-c="${esc(i.id)}" ${cleanSel.has(i.id)?"checked":""} ${c.busy?"disabled":""} aria-label="${esc(i.title)}">`}</div>
+      <div><div class="t">${esc(i.title)}${i.admin?'<span class="adm" title="Richiede l\'autorizzazione di amministratore (UAC)">UAC</span>':""}${i.close.length?` <span class="st warn">chiudi prima ${esc(i.close.join(", "))}</span>`:""}${i.recommended&&!i.open?' <span class="st ok">consigliato</span>':""}</div>
+        ${i.note?`<div class="why">${esc(i.note)}</div>`:""}</div>
+      <div class="acts"><div class="big" style="font-size:17px">${i.size==null?"—":fmtB(i.size)}</div>${i.nototal&&!i.open?'<div class="sub" style="font-size:11.5px">dimensione del disco virtuale</div>':""}${i.open?`<button class="btn" data-co="${esc(i.id)}">Apri cartella</button>`:""}</div></div>`).join("")}</section>`).join("");
+  $("c-groups").querySelectorAll("[data-c]").forEach(cb=>cb.onchange=()=>{ cb.checked?cleanSel.add(cb.dataset.c):cleanSel.delete(cb.dataset.c); updateCleanBtn(); });
+  $("c-groups").querySelectorAll("[data-co]").forEach(b=>b.onclick=()=>post("/api/cleanup/open?id="+encodeURIComponent(b.dataset.co)));
+  updateCleanBtn();
+}
+function updateCleanBtn(){
+  const sel=(cleanData?.items||[]).filter(i=>cleanSel.has(i.id));
+  const sz=sel.filter(i=>!i.nototal).reduce((s,i)=>s+(i.size||0),0);
+  $("c-run").disabled=!sel.length||!!cleanData?.busy;
+  $("c-run").textContent=sel.length?`Pulisci ${sel.length} voc${sel.length===1?"e":"i"}${sz?` (${fmtB(sz)})`:""}`:"Pulisci";
+}
+$("c-run").onclick=async()=>{
+  const sel=(cleanData?.items||[]).filter(i=>cleanSel.has(i.id)); if(!sel.length) return;
+  const admin=sel.some(i=>i.admin), close=[...new Set(sel.flatMap(i=>i.close))];
+  const ok=await modal("Pulire le voci selezionate?",
+    `<ul>${sel.map(i=>`<li>${esc(i.title)} <span class="sub">${i.size==null?"":fmtB(i.size)}</span></li>`).join("")}</ul>
+     ${sel.some(i=>i.id==="recycle")?`<div class="alert">Il cestino verrà svuotato: i file al suo interno saranno cancellati definitivamente.</div>`:""}
+     ${close.length?`<div class="notice" style="margin:8px 0">Prima chiudi: ${esc(close.join(", "))}.</div>`:""}
+     <p class="sub">${admin?"Windows chiederà l'autorizzazione di amministratore. ":""}Alcune operazioni (DISM, compattazione di Docker) possono richiedere diversi minuti.</p>`, "Pulisci");
+  if(!ok) return;
+  cleanData.busy=true; renderClean(); toast(admin?"In attesa dell'autorizzazione di Windows…":"Pulizia in corso…");
+  let r; try{ r=await post("/api/cleanup/run",{ids:sel.map(i=>i.id)}); }catch(e){ toast("Server non raggiungibile."); return; }
+  cleanSel.clear();
+  if(r.results) await modal(`Liberati ${fmtB(r.freed||0)}`, `<div class="tbl-wrap"><table><tbody>${r.results.map(x=>`<tr><td>${x.ok?"✓":"✖"} ${esc(x.title)}</td><td class="num">${fmtB(x.freed)}</td><td class="sub">${esc(x.msg||"")}</td></tr>`).join("")}</tbody></table></div>`, "OK", null);
+  else await modal("Pulizia non eseguita", `<div class="alert">${esc(r.msg||"Errore")}</div>`, "OK", null);
+  loadClean();
+};
+
+// ---------- file più grandi sul disco
+let bfData=null, bfTimer=null, bfSel=new Set(), bfOpen=new Set(), bfKey="";
+async function loadBig(){
+  clearTimeout(bfTimer);
+  const first=!bfData;
+  try{ bfData=await (await fetch("/api/bigfiles")).json(); if(first&&bfData.updated&&$("bf-min").querySelector(`option[value="${bfData.threshold}"]`)) $("bf-min").value=String(bfData.threshold); renderBig(); }catch(e){}
+  if(bfData?.scanning||bfData?.busy) bfTimer=setTimeout(loadBig,1500);
+}
+$("bf-scan").onclick=async()=>{
+  let r; try{ r=await post("/api/bigfiles/scan",{min:+$("bf-min").value}); }catch(e){ toast("Server non raggiungibile."); return; }
+  if(!r.ok){ toast(r.msg||"Ricerca non avviata."); return; }
+  bfSel.clear(); if(bfData){ bfData.scanning=true; bfData.progress={files:0,dirs:0,dir:"",elapsed:0}; } renderBig(); setTimeout(loadBig,800);
+};
+$("bf-cancel").onclick=async()=>{ await post("/api/bigfiles/cancel"); toast("Interruzione in corso: i risultati trovati finora restano visibili."); };
+function bfRow(i, orph){
+  const badges=[i.is_dir?'<span class="st">cartella</span>':"", i.admin?'<span class="adm" title="Richiede l\'autorizzazione di amministratore (UAC)">UAC</span>':"",
+    i.in_use?'<span class="st warn">in uso</span>':"", i.warn?`<span class="st ${i.deletable?"warn":"bad"}">${esc(i.warn)}</span>`:"",
+    orph&&i.deletable&&!i.admin&&!i.bin_ok?'<span class="st info">troppo grande per il cestino</span>':"", orph&&i.admin&&i.deletable?'<span class="st info">eliminazione definitiva</span>':""].filter(Boolean).join(" ");
+  return `<div class="chk-row" style="grid-template-columns:${orph?"28px ":""}1fr auto">
+    ${orph?`<div>${i.deletable?`<input type="checkbox" data-bf="${esc(i.path)}" ${bfSel.has(i.path)?"checked":""} ${bfData.busy||bfData.scanning||i.in_use?"disabled":""} aria-label="${esc(i.name)}">`:""}</div>`:""}
+    <div><div class="t">${esc(i.name)} ${badges}</div>
+      <div class="sub" style="word-break:break-all">${esc(i.path)}${i.mtime?` · modificato il ${fmtDate(i.mtime)}`:""}</div>
+      ${i.reason||i.note?`<div class="why">${esc(i.reason||"")}${i.reason&&i.note?" ":""}${esc(i.note||"")}</div>`:""}</div>
+    <div class="acts"><div class="big" style="font-size:17px">${fmtB(i.size)}</div><button class="btn" data-bfr="${esc(i.path)}">Mostra in Esplora file</button></div></div>`;
+}
+function renderBig(force){
+  const b=bfData; if(!b||view!=="clean") return;
+  const p=b.progress||{};
+  $("bf-scan").disabled=!!b.scanning||!!b.busy; $("bf-cancel").hidden=!b.scanning;
+  $("bf-total").textContent=b.updated?fmtB(b.total):"—";
+  $("bf-status").textContent = b.busy ? "Eliminazione in corso…"
+    : b.scanning ? `Ricerca in corso: ${(p.files||0).toLocaleString("it-IT")} file esaminati in ${Math.round(p.elapsed||0)} s${p.dir?" · "+p.dir:""}`
+    : b.error ? `La ricerca si è interrotta per un errore: ${b.error}`
+    : b.updated ? `${b.partial?"Ricerca interrotta, risultati parziali":"Ricerca completata"} alle ${new Date(b.updated*1000).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})} in ${Math.round(p.elapsed||0)} s: ${(p.files||0).toLocaleString("it-IT")} file su ${(b.drives||[]).join(", ")}, soglia ${fmtB(b.threshold)}`
+    : "Nessuna ricerca ancora fatta: premi «Cerca».";
+  if(!b.updated){ $("bf-groups").innerHTML=""; return; }
+  // durante la ricerca cambia solo la riga di stato: l'elenco si ridisegna quando cambiano i risultati
+  const key=`${b.updated}|${!!b.busy}|${!!b.scanning}|${(b.orphans||[]).length}`;
+  if(!force&&key===bfKey&&$("bf-groups").childElementCount){ updateBigBtn(); return; }
+  bfKey=key;
+  const o=b.orphans||[];
+  let html=`<section class="panel" style="border-color:var(--warn)"><div class="ctl" style="justify-content:space-between">
+    <div><h2 style="margin:0">Rimasti senza uso</h2><div class="sub">File e cartelle che con ogni probabilità non servono più: scegli quali eliminare. Prima di eliminare un file il monitor verifica che nessun programma lo tenga aperto. Le voci con UAC vengono eliminate definitivamente, non passano dal cestino.</div></div>
+    <div class="ctl"><button class="btn" id="bf-selall" ${o.some(i=>i.deletable&&!i.in_use)?"":"disabled"}>Seleziona tutti</button><button class="btn danger" id="bf-del" disabled>Elimina</button></div></div>
+    ${o.length?o.map(i=>bfRow(i,true)).join(""):`<div class="sub" style="margin-top:8px">Nessun residuo sopra ${fmtB(b.threshold)}: bene così.</div>`}</section>`;
+  html+=(b.categories||[]).filter(c=>c.count).map(c=>`<section class="panel"><details data-bfc="${esc(c.id)}" ${bfOpen.has(c.id)?"open":""}>
+    <summary style="cursor:pointer"><span style="font-size:15px;font-weight:600">${esc(c.title)}</span> <span class="sub">· ${c.count} file · ${fmtB(c.total)}${c.count>c.items.length?` · mostrati i ${c.items.length} più grandi`:""}</span></summary>
+    <div class="sub" style="margin:6px 0 2px">${esc(c.note)}</div>${c.items.map(i=>bfRow(i,false)).join("")}</details></section>`).join("");
+  $("bf-groups").innerHTML=html;
+  $("bf-groups").querySelectorAll("[data-bf]").forEach(cb=>cb.onchange=()=>{ cb.checked?bfSel.add(cb.dataset.bf):bfSel.delete(cb.dataset.bf); updateBigBtn(); });
+  $("bf-groups").querySelectorAll("[data-bfr]").forEach(bt=>bt.onclick=async()=>{ const r=await post("/api/bigfiles/reveal",{path:bt.dataset.bfr}); if(!r.ok) toast("Il file non esiste più: rifai la ricerca."); });
+  $("bf-groups").querySelectorAll("[data-bfc]").forEach(d=>d.ontoggle=()=>{ d.open?bfOpen.add(d.dataset.bfc):bfOpen.delete(d.dataset.bfc); });
+  $("bf-selall").onclick=()=>{ bfSel=new Set(o.filter(i=>i.deletable&&!i.in_use).map(i=>i.path)); renderBig(true); };
+  $("bf-del").onclick=deleteBig;
+  updateBigBtn();
+}
+function updateBigBtn(){
+  const sel=(bfData?.orphans||[]).filter(i=>bfSel.has(i.path)&&i.deletable), sz=sel.reduce((s,i)=>s+i.size,0);
+  const b=$("bf-del"); if(!b) return;
+  b.disabled=!sel.length||!!bfData?.busy||!!bfData?.scanning;
+  b.textContent=sel.length?`Elimina ${sel.length} voc${sel.length===1?"e":"i"} (${fmtB(sz)})`:"Elimina";
+}
+async function deleteBig(){
+  const sel=(bfData?.orphans||[]).filter(i=>bfSel.has(i.path)&&i.deletable); if(!sel.length) return;
+  const admin=sel.some(i=>i.admin), nobin=sel.filter(i=>!i.admin&&!i.bin_ok), binOk=sel.some(i=>!i.admin&&i.bin_ok);
+  const bg=await modal("Eliminare le voci selezionate?",
+    `<ul>${sel.map(i=>`<li>${esc(i.name)} <span class="sub">${fmtB(i.size)}${i.admin?" · UAC, definitiva":""}</span><br><span class="sub" style="word-break:break-all">${esc(i.path)}</span></li>`).join("")}</ul>
+     ${binOk?`<label class="opt"><input type="radio" name="bf-mode" value="recycle" checked><span><b>Sposta nel cestino</b><br><span class="sub">Si può recuperare finché non svuoti il cestino.</span></span></label>
+     <label class="opt"><input type="radio" name="bf-mode" value="permanent"><span><b>Elimina definitivamente</b><br><span class="sub">Libera subito lo spazio, senza possibilità di recupero.</span></span></label>`:""}
+     ${nobin.length?`<div class="notice" style="margin:8px 0">Troppo grandi per il cestino, quindi eliminati definitivamente: ${esc(nobin.map(i=>i.name).join(", "))}.</div>`:""}
+     ${admin?`<p class="sub">Windows chiederà l'autorizzazione di amministratore; le cartelle protette (es. l'installazione precedente di Windows) possono richiedere diversi minuti.</p>`:""}`, "Elimina");
+  if(!bg) return;
+  const permanent=bg.querySelector("[name=bf-mode]:checked")?.value==="permanent";
+  bfData.busy=true; renderBig(); toast(admin?"In attesa dell'autorizzazione di Windows…":"Eliminazione in corso…");
+  let r; try{ r=await post("/api/bigfiles/delete",{paths:sel.map(i=>i.path),permanent}); }catch(e){ toast("Server non raggiungibile."); loadBig(); return; }
+  bfSel.clear();
+  if(r.results) await modal(`Liberati ${fmtB(r.freed||0)}`, `<div class="tbl-wrap"><table><tbody>${r.results.map(x=>`<tr><td>${x.ok?"✓":"✖"} ${esc(x.name)}</td><td class="num">${fmtB(x.freed)}</td><td class="sub">${esc(x.msg||"")}</td></tr>`).join("")}</tbody></table></div>`, "OK", null);
+  else await modal("Eliminazione non eseguita", `<div class="alert">${esc(r.msg||"Errore")}</div>`, "OK", null);
+  loadBig(); loadClean();
+}
+
+// ---------- strumenti: modalità gioco, benchmark, avvio automatico
+let gameData=null, benchData=null, benchTimer=null, setData=null, gameSaveT=null;
+async function loadTools(){
+  try{
+    [gameData,benchData,setData]=await Promise.all(["/api/gamemode","/api/bench","/api/settings"].map(u=>fetch(u).then(r=>r.json())));
+  }catch(e){ return; }
+  renderGame(); renderBench(); renderSettings();
+}
+function renderGame(){
+  const g=gameData, s=g.settings, st=g.state;
+  $("g-buttons").innerHTML = st.active ? `<button class="btn primary" id="g-off">⏹ Disattiva e riapri le app</button>` : `<button class="btn primary" id="g-on">🎮 Attiva modalità gioco</button>`;
+  $("g-state").innerHTML = st.active ? `<div class="notice" style="margin:0">Attiva dalle ${new Date(st.ts*1000).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})} · RAM liberata ${fmtB(st.freed||0)}${st.closed?.length?` · chiusi: ${esc(st.closed.map(c=>c.name).join(", "))}`:""}${st.docker?" · Docker Desktop":""}${st.wsl?" · WSL":""}</div>`
+    : `<div class="sub">${s.apps.length?`Chiuderà: ${esc(s.apps.join(", "))}`:"Nessun programma scelto"}${s.docker?" · Docker Desktop":""}${s.wsl?" · WSL":""}.</div>`;
+  $("g-docker").checked=s.docker; $("g-wsl").checked=s.wsl; $("g-force").checked=s.force;
+  const names=new Map(g.candidates.map(c=>[c.name.toLowerCase(),c]));
+  s.apps.forEach(a=>{ if(!names.has(a.toLowerCase())) names.set(a.toLowerCase(),{name:a,mem:0,desc:"non in esecuzione"}); });
+  const chosen=new Set(s.apps.map(a=>a.toLowerCase()));
+  $("g-apps").innerHTML=[...names.values()].length?`<div class="tbl-wrap"><table><tbody>${[...names.values()].map(c=>`<tr><td style="width:30px"><input type="checkbox" data-g="${esc(c.name)}" ${chosen.has(c.name.toLowerCase())?"checked":""}></td><td><b>${esc(c.name)}</b> <span class="sub">${esc(c.desc||"")}</span></td><td class="num">${c.mem?fmtB(c.mem):""}</td></tr>`).join("")}</tbody></table></div>`:`<div class="sub">Nessun programma pesante aperto in questo momento.</div>`;
+  $("g-apps").querySelectorAll("[data-g]").forEach(cb=>cb.onchange=saveGame);
+  ["g-docker","g-wsl","g-force"].forEach(id=>$(id).onchange=saveGame);
+  if($("g-on")) $("g-on").onclick=async()=>{
+    const ok=await modal("Attivare la modalità gioco?", `<p>Verranno chiusi: <b>${esc([...s.apps, ...(s.docker?["Docker Desktop"]:[]), ...(s.wsl?["WSL"]:[])].join(", ")||"niente")}</b>.</p><p class="sub">Salva prima il lavoro aperto in questi programmi. Al termine, «Disattiva» li riapre.</p>`, "Attiva");
+    if(!ok) return; toast("Chiusura dei programmi…");
+    const r=await post("/api/gamemode/on"); toast(r.msg); loadTools();
+  };
+  if($("g-off")) $("g-off").onclick=async()=>{ const r=await post("/api/gamemode/off"); toast(r.msg); loadTools(); };
+}
+function saveGame(){
+  clearTimeout(gameSaveT);
+  gameSaveT=setTimeout(async()=>{
+    const apps=[...$("g-apps").querySelectorAll("[data-g]")].filter(c=>c.checked).map(c=>c.dataset.g);
+    const r=await post("/api/gamemode/settings",{apps,docker:$("g-docker").checked,wsl:$("g-wsl").checked,force:$("g-force").checked});
+    gameData.settings=r.settings; renderGame();
+  },300);
+}
+let benchA=null, benchB=null;
+function renderBench(){
+  const b=benchData, st=b.status, res=b.results||[];
+  clearTimeout(benchTimer);
+  const running=st&&st.state==="running";
+  $("b-run").disabled=running;
+  $("b-status").innerHTML = running ? `<div class="prog"><i style="width:${({CPU:15,memoria:45,disco:65,rete:90})[st.step]||10}%"></i></div><span class="sub">In corso: ${esc(st.step)}… non usare il PC per qualche secondo.</span>`
+    : st&&st.state==="error" ? `<div class="alert">${esc(st.msg)}</div>` : "";
+  if(running) benchTimer=setTimeout(async()=>{ benchData=await (await fetch("/api/bench")).json(); renderBench(); },1500);
+  if(!res.length){ $("b-compare").innerHTML=`<div class="sub">Nessun benchmark salvato.</div>`; return; }
+  if(!res.some(r=>r.id===benchB)) benchB=res[0].id;
+  if(!res.some(r=>r.id===benchA)||benchA===benchB) benchA=(res.find(r=>r.id!==benchB)||{}).id;
+  const A=res.find(r=>r.id===benchA), B=res.find(r=>r.id===benchB);
+  const get=(r,k)=>{ if(!r) return null; const [g,f]=k.split("."); return r[g]?.[f]??null; };
+  const opt=sel=>res.map(r=>`<option value="${r.id}" ${r.id===sel?"selected":""}>${esc(r.label)} · ${fmtDate(r.ts)}</option>`).join("");
+  $("b-compare").innerHTML=`<div class="ctl" style="margin-bottom:8px">${A?`<label>Prima <select id="b-a">${opt(benchA)}</select></label>`:""}<label>${A?"Dopo":"Risultato"} <select id="b-b">${opt(benchB)}</select></label></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Misura</th>${A?`<th class="num">Prima</th>`:""}<th class="num">${A?"Dopo":"Valore"}</th>${A?`<th class="num">Differenza</th>`:""}</tr></thead><tbody>
+    ${b.metrics.map(m=>{ const a=get(A,m.key), v=get(B,m.key);
+      let dl=""; if(A&&a&&v!=null){ const p=(v-a)/a*100, better=m.higher?p>0:p<0; dl=Math.abs(p)<5?`<span class="sub">${p>0?"+":""}${p.toFixed(1)}% (nella norma)</span>`:`<span class="${better?"delta-up":"delta-down"}">${better?"▲ meglio":"▼ peggio"} ${p>0?"+":""}${p.toFixed(1)}%</span>`; }
+      return `<tr><td>${esc(m.label)}</td>${A?`<td class="num">${a??"—"} <span class="sub">${a!=null?esc(m.unit):""}</span></td>`:""}<td class="num">${v??"—"} <span class="sub">${v!=null?esc(m.unit):""}</span></td>${A?`<td class="num">${dl}</td>`:""}</tr>`; }).join("")}
+    </tbody></table></div>
+    ${[A,B].filter(r=>r&&r.load_cpu>20).map(r=>`<div class="notice" style="margin:8px 0 0">«${esc(r.label)}»: all'avvio la CPU era già occupata al ${Math.round(r.load_cpu)}%: i risultati di questa prova sono meno affidabili.</div>`).join("")}
+    <div class="ctl" style="margin-top:8px"><button class="linkbtn" id="b-del">Elimina il risultato «${esc(B.label)}»</button></div>`;
+  if($("b-a")) $("b-a").onchange=e=>{ benchA=e.target.value; renderBench(); };
+  $("b-b").onchange=e=>{ benchB=e.target.value; renderBench(); };
+  $("b-del").onclick=async()=>{ await post("/api/bench/delete?id="+encodeURIComponent(benchB)); benchB=null; benchData=await (await fetch("/api/bench")).json(); renderBench(); };
+}
+$("b-run").onclick=async()=>{
+  const r=await post("/api/bench/run",{label:$("b-label").value.trim()});
+  if(!r.ok){ toast(r.msg); return; }
+  $("b-label").value=""; benchB=null; benchData=await (await fetch("/api/bench")).json(); renderBench();
+};
+function renderSettings(){
+  const s=setData;
+  $("s-auto").classList.toggle("on",!!s.autostart); $("s-auto").setAttribute("aria-pressed",!!s.autostart);
+  $("s-info").textContent = (s.tray?"Icona vicino all'orologio attiva. ":"Il monitor ora è avviato senza icona: per averla usa «Avvia Monitor.bat» o l'avvio automatico. ")+(s.autostart?"Comando di avvio: "+s.command:"");
+}
+$("s-auto").onclick=async()=>{ const r=await post("/api/settings/autostart",{enable:!setData.autostart}); setData.autostart=r.autostart; renderSettings(); toast(r.autostart?"Il monitor partirà all'accesso a Windows.":"Avvio automatico disattivato."); };
+
+// ---------- diario
+const KIND={action:"Modifica",cleanup:"Pulizia",gamemode:"Modalità gioco",bench:"Benchmark",settings:"Impostazione",note:"Nota"};
+async function loadJournal(){
+  let d; try{ d=await (await fetch("/api/journal")).json(); }catch(e){ return; }
+  const es=d.entries||[];
+  $("j-list").innerHTML = es.length ? es.map(e=>`<div class="jrow ${e.undone?"undone":""}">
+    <div class="sub">${fmtDate(e.ts)}<br><span class="st ${e.kind==="note"?"info":e.ok?"ok":"bad"}">${esc(KIND[e.kind]||e.kind)}</span></div>
+    <div><div class="t">${esc(e.title)}</div>${e.detail&&e.detail!==e.message?`<div class="why">${esc(e.detail)}</div>`:""}
+      ${!e.ok?`<div class="why" style="color:var(--bad)">Non riuscita: ${esc(e.message)}</div>`:e.message&&e.message!==e.detail?`<div class="why">${esc(e.message)}</div>`:""}
+      ${e.undone?`<div class="why">Annullata il ${fmtDate(e.undone)}</div>`:""}</div>
+    <div class="acts">${e.undo&&!e.undone?`<button class="btn" data-u="${e.id}">↶ Annulla</button>`:""}${e.kind==="note"?`<button class="linkbtn" data-d="${e.id}">Elimina</button>`:""}</div></div>`).join("")
+    : `<div class="sub">Il diario è vuoto: le modifiche fatte dalle schede Ottimizzazione, Pulizia e Strumenti compariranno qui.</div>`;
+  $("j-list").querySelectorAll("[data-u]").forEach(b=>b.onclick=async()=>{
+    const e=es.find(x=>x.id===b.dataset.u);
+    if(!await modal("Annullare la modifica?", `<p>${esc(e.title)}</p><p class="sub">Viene ripristinato il valore che c'era prima. Potrebbe servire l'autorizzazione di amministratore.</p>`, "Annulla la modifica", "Lascia com'è")) return;
+    toast("Ripristino in corso…");
+    const r=await post("/api/journal/undo?id="+encodeURIComponent(e.id));
+    toast(r.ok?"Modifica annullata.":(r.msg||"Annullamento non riuscito.")); loadJournal();
+  });
+  $("j-list").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{ await post("/api/journal/delete?id="+encodeURIComponent(b.dataset.d)); loadJournal(); });
+}
+$("j-add").onclick=async()=>{ const t=$("j-note").value.trim(); if(!t) return; await post("/api/journal/note",{text:t}); $("j-note").value=""; toast("Nota aggiunta."); loadJournal(); };
+$("j-note").addEventListener("keydown",e=>{ if(e.key==="Enter") $("j-add").click(); });
+
+setTimeout(()=>fetch("/api/audit").then(r=>r.json()).then(d=>{ auditData=d; renderAudit(); if(d.running) setTimeout(()=>{ if(view!=="audit") fetch("/api/audit").then(r=>r.json()).then(x=>{ auditData=x; renderAudit(); }); },25000); }).catch(()=>{}), 20000);
+try{ const v=localStorage.getItem("monitor.view"); if(v&&v!=="proc") setView(v); }catch(e){}
+
+async function tick(){
+  if(!paused){
+    try{
+      data = await (await fetch("/api/processes")).json();
+      if(data.system && data.system.mem_total){
+        renderStats(); render();
+        if(selected?.type==="pid"){ const p=data.processes.find(x=>x.pid===selected.pid); if(p) updateRes(p); }
+      }
+    }catch(e){ $("sub").textContent="⚠ Server non raggiungibile: il monitor è stato chiuso?"; }
+  }
+  setTimeout(tick, 2000);
+}
+tick();
+</script>
+</body>
+</html>
