@@ -1,12 +1,53 @@
-# Monitor Processi
+<div align="center">
 
-Dashboard locale per Windows che mostra **tutti i processi attivi** e spiega in italiano **cosa fanno, a cosa servono e quante risorse usano** (CPU, RAM, GPU, disco, rete), e che tiene d'occhio la **salute del sistema**: crash, schermate blu, spegnimenti improvvisi, errori hardware.
+# PC-control
 
-Comprende **Crash Analyzer**, utilizzabile dalla dashboard oppure da solo, anche su altri PC (vedi sotto), e gli strumenti per **ottimizzare** il PC: controllo della configurazione con correzioni reversibili, pulizia guidata, modalità gioco, benchmark prima/dopo e un diario di tutte le modifiche.
+**Monitor Processi** — dashboard locale per Windows 10/11: processi spiegati in chiaro, salute del sistema, ottimizzazione reversibile e pulizia guidata.
 
-Le schede della dashboard: **Processi · Salute del sistema · Ottimizzazione · Pulizia · Strumenti · Diario**.
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![Licenza MIT](https://img.shields.io/badge/licenza-MIT-green)
+![Solo in locale](https://img.shields.io/badge/rete-solo%20127.0.0.1-informational)
 
-Gira interamente sul tuo PC: il server ascolta solo su `127.0.0.1` e nessun dato esce dal computer.
+</div>
+
+> **English summary** — A local dashboard for Windows 10/11. It lists every running process and explains what it does and whether it is safe to close, watches system health (crashes, blue screens, hardware errors), audits your configuration with fixes you can undo, and cleans caches safely. It runs entirely on your PC (`127.0.0.1` only, no telemetry). The interface is in Italian; Crash Analyzer reports are available in English.
+
+## In breve
+
+| | |
+|---|---|
+| **Processi** | Tutti i processi attivi con CPU, RAM, GPU, disco e rete, e una spiegazione in italiano di cosa sono e se si possono chiudere |
+| **Salute del sistema** | Sentinella per crash, schermate blu, spegnimenti improvvisi ed errori hardware; analisi approfondita con Crash Analyzer |
+| **Ottimizzazione** | Controllo della configurazione in 7 gruppi con correzioni reversibili: ogni modifica si può annullare |
+| **Pulizia** | Cache e file temporanei che si ricreano da soli, più la ricerca dei file più grandi sul disco |
+| **Strumenti** | Modalità gioco, benchmark prima/dopo, avvio automatico con icona nell'area di notifica |
+| **Diario** | Registro di tutte le modifiche fatte, con valore precedente e annullamento |
+
+Nessuna installazione, nessun account, nessuna libreria nel browser: un server Python locale e una sola pagina web.
+
+## Avvio rapido
+
+```powershell
+git clone https://github.com/Kei333x/PC-control.git
+cd PC-control
+python -m pip install --user -r requirements.txt
+python monitor.py
+```
+
+Si apre il browser su http://127.0.0.1:8765. In alternativa scarica lo ZIP da **Code → Download ZIP**, estrailo e fai doppio clic su `Avvia Monitor.bat`.
+
+## Indice
+
+- [Funzionalità](#funzionalità)
+- [Requisiti](#requisiti) · [Avvio](#avvio)
+- [Crash Analyzer](#crash-analyzer)
+- [Privacy e sicurezza](#privacy-e-sicurezza)
+- [Test di rete da terminale](#test-di-rete-da-terminale)
+- [Come aggiungere una descrizione](#come-aggiungere-una-descrizione)
+- [API locali](#api-locali) · [Struttura del progetto](#struttura-del-progetto)
+- [Limitazioni note](#limitazioni-note)
+- [Contribuire](#contribuire) · [Licenza](#licenza)
 
 ## Funzionalità
 
@@ -14,7 +55,7 @@ Gira interamente sul tuo PC: il server ascolta solo su `127.0.0.1` e nessun dato
 - **Scheda "Salute del sistema"**:
   - **sentinella** sempre attiva, senza permessi di amministratore: ogni minuto conta reset del driver video, errori hardware WHEA, spegnimenti improvvisi e schermate blu dall'ultimo avvio e negli ultimi 7 giorni; un indicatore in alto diventa rosso appena compare un evento critico;
   - **analisi di crash** con un clic (rapida o completa, periodo, lingua del report italiano/inglese): esegue Crash Analyzer con la richiesta UAC, mostra l'avanzamento e poi i risultati direttamente nella pagina: ipotesi principale, problemi con cosa fare, collegamento PCIe della scheda video, errori WHEA per dispositivo, analisi WinDbg, test ed eventi filtrabili per categoria;
-  - **report salvati** in `crash_reports\`, riapribili dalla dashboard, con versione HTML completa, testo e ZIP da inviare;
+  - **report salvati** in `crash_reports\`, riapribili dalla dashboard, con versione HTML completa, testo e ZIP;
   - **storico degli eventi critici** (30, 90 o 180 giorni): barre impilate per giorno e categoria, con le modifiche e le note del Diario come linee tratteggiate, così si vede se un intervento ha funzionato; dettaglio al passaggio del mouse e vista a tabella.
 - **Scheda "Ottimizzazione"**: controllo della configurazione in 7 gruppi, valido su qualsiasi PC (fisso o portatile), con stato (a posto / da valutare / consigliato / problema), spiegazione e pulsante per sistemare:
   - **Alimentazione**: piano energetico, sospensione, spegnimento dei dischi, sospensione selettiva USB, risparmio PCIe, Wi-Fi, avvio rapido (sul portatile cambia solo l'alimentazione da rete);
@@ -106,7 +147,10 @@ Analisi di crash e spegnimenti improvvisi di Windows (`crash_analyzer.ps1`). Non
 
 **Analisi completa (15-40 minuti):** in più WinDbg (`!analyze -v`) sui dump per individuare il driver colpevole, `chkdsk` in sola lettura, DISM CheckHealth e `sfc /verifyonly`, test della RAM dentro Windows e test di scrittura e rilettura di 2 GB sul disco di sistema (solo con più di 20 GB liberi).
 
-**Risultato:** `REPORT.html` (interattivo, con filtri per categoria e link di ricerca), `REPORT.txt` (da incollare in chat o email), `report.json` (per la dashboard), dati grezzi e copie dei minidump in `data\` e `minidump\`, più uno ZIP da inviare.
+**Risultato:** `REPORT.html` (interattivo, con filtri per categoria e link di ricerca), `REPORT.txt` (da incollare in chat o email), `report.json` (per la dashboard), dati grezzi e copie dei minidump in `data\` e `minidump\`, più uno ZIP.
+
+> [!WARNING]
+> Il report e lo ZIP contengono dati del tuo PC: nome del computer e dell'utente, hardware, programmi e driver installati, registro eventi e copie dei minidump (che possono includere frammenti di memoria). Inviali solo a persone di cui ti fidi e **non allegarli a una segnalazione pubblica**.
 
 ### Modi di usarlo
 
@@ -136,6 +180,67 @@ powershell -ExecutionPolicy Bypass -File crash_analyzer.ps1 -Mode quick -Lang en
 
 Le stesse impostazioni si possono dare con le variabili d'ambiente `CRASH_MODE` (`1`/`2`/`quick`/`full`), `CRASH_LANG`, `CRASH_DAYS`, `CRASH_OUTDIR`, `CRASH_WINDBG`. Compatibile con Windows PowerShell 5.1 e PowerShell 7.
 
+## Privacy e sicurezza
+
+- **Solo in locale**: il server ascolta su `127.0.0.1` e non è raggiungibile da altri computer. Non c'è telemetria e nessun report viene inviato in automatico.
+- **Quando esce traffico verso internet**, sempre su tua azione:
+  - test di rete, confronto DNS e benchmark: ping e query DNS verso server pubblici (Cloudflare, Google, Quad9, OpenDNS, AdGuard);
+  - pulsanti di ricerca online: aprono Google nel browser con il nome del processo o il modello della scheda madre;
+  - analisi completa di Crash Analyzer con WinDbg: scarica i simboli di debug dai server Microsoft.
+- **Modifiche reversibili**: prima di cambiare un'impostazione il monitor salva il valore precedente nel Diario, da cui si può annullare. Le eliminazioni riguardano solo ciò che si ricrea da solo o i residui che scegli tu, con il cestino quando possibile.
+- **Permessi di amministratore**: le operazioni che li richiedono passano da una richiesta UAC esplicita. Con `Avvia come amministratore.bat` l'intero server gira con privilegi elevati: usalo solo quando ti serve vedere i processi di sistema protetti.
+- **Protezione delle richieste**: quelle che modificano il sistema (`POST`) controllano le intestazioni Origin e Host. Non c'è ancora un segreto di sessione né lo stesso controllo sulle richieste di lettura: sono tra i miglioramenti previsti in [`ROADMAP.md`](ROADMAP.md).
+- **Report di Crash Analyzer**: contengono dati del tuo PC, vedi l'avviso nella sezione [Crash Analyzer](#crash-analyzer).
+- **Dati locali**: diario, benchmark e impostazioni stanno in `data\`, i report in `crash_reports\`; entrambe le cartelle sono escluse dal repository.
+
+## Test di rete da terminale
+
+```powershell
+python network.py       # 20 ping per destinazione (circa 10 secondi)
+python network.py 40    # test più lungo, utile per cogliere oscillazioni saltuarie
+```
+
+Stampa la stessa tabella mostrata dalla dashboard. Le query DNS del test sono in chiaro (UDP 53): se usi un DNS cifrato (DoH/DoT) o un filtro come AdGuard, i tempi reali possono differire di qualche millisecondo.
+
+## Come aggiungere una descrizione
+
+Apri `knowledge.py` e aggiungi una voce al dizionario `KNOWN`, con il nome dell'eseguibile in minuscolo:
+
+```python
+"nomeprogramma.exe": ("App", "Cosa fa il programma, spiegato in modo semplice.", "sì"),
+```
+
+- **Categorie:** `Sistema`, `Servizio`, `Sicurezza`, `Driver`, `App`, `Sviluppo`, `Altro`.
+- **Si può chiudere:** `"sì"`, `"sconsigliato"` oppure `"no"` (critico per Windows).
+
+Riavvia il monitor per applicare le modifiche.
+
+## API locali
+
+| Endpoint | Descrizione |
+|---|---|
+| `GET /api/processes` | Elenco dei processi con risorse, descrizioni e contesto, più i dati di sistema |
+| `GET /api/details?pid=N` | Dettagli calcolati su richiesta: riga di comando, processi padre e figli, connessioni di rete |
+| `GET /api/icon?path=...` | Icona PNG dell'eseguibile (solo per processi in esecuzione) |
+| `GET /api/network?pings=20` | Esegue il test di rete (5-60 ping per destinazione) e restituisce stabilità, classifica DNS, dati della scheda e verdetti. Richiede circa 10 secondi; un solo test alla volta |
+| `GET /api/health` | Sentinella (conteggi e ultimi eventi), stato dell'analisi in corso, elenco dei report salvati |
+| `GET /api/health/report?id=...` | Report salvato in formato JSON |
+| `GET /api/health/file?id=...&name=REPORT.html` | File del report (`REPORT.html` o `REPORT.txt`) |
+| `POST /api/health/run?mode=quick&lang=it&days=90&windbg=skip` | Avvia l'analisi con la richiesta UAC (una sola alla volta) |
+| `POST /api/health/cancel` | Interrompe l'analisi in corso |
+| `POST /api/health/open?id=...` | Apre in Esplora file lo ZIP o la cartella del report |
+| `GET /api/health/history?days=90` | Eventi critici per giorno e categoria, con i segnaposto del Diario |
+| `GET /api/audit` · `POST /api/audit/refresh` | Voci del controllo del PC ed elenco dei programmi all'avvio / nuovo controllo |
+| `POST /api/actions/run` | Applica una o più modifiche (corpo JSON `{"items":[{"id":…,"params":{…}}]}`) |
+| `GET /api/journal` · `POST /api/journal/undo?id=` · `POST /api/journal/note` · `POST /api/journal/delete?id=` | Diario: elenco, annullamento, note manuali |
+| `GET /api/cleanup` · `POST /api/cleanup/scan` · `POST /api/cleanup/run` · `POST /api/cleanup/open?id=` | Pulizia: dimensioni, ricalcolo, svuotamento (`{"ids":[…]}`), apertura cartella |
+| `GET /api/bigfiles` · `POST /api/bigfiles/scan` · `POST /api/bigfiles/cancel` · `POST /api/bigfiles/reveal` · `POST /api/bigfiles/delete` | File più grandi: stato e risultati con avanzamento, avvio (`{"min":byte}`), interruzione, apertura in Esplora file (`{"path":…}`), eliminazione dei soli "rimasti senza uso" dell'ultima ricerca (`{"paths":[…],"permanent":false}`) |
+| `GET /api/gamemode` · `POST /api/gamemode/settings` · `POST /api/gamemode/on` · `POST /api/gamemode/off` | Modalità gioco |
+| `GET /api/bench` · `POST /api/bench/run` · `POST /api/bench/delete?id=` | Benchmark |
+| `GET /api/settings` · `POST /api/settings/autostart` | Avvio automatico e icona |
+| `POST /api/open` | Apre una pagina delle Impostazioni di Windows o un indirizzo `https://` nel browser |
+| `POST /api/kill?pid=N` | Termina il processo (con controllo di Origin e Host) |
+
 ## Struttura del progetto
 
 | File | Contenuto |
@@ -162,60 +267,6 @@ Le stesse impostazioni si possono dare con le variabili d'ambiente `CRASH_MODE` 
 | `index.html` | Interfaccia web (HTML, CSS e JavaScript, nessuna libreria esterna) |
 | `porte_log.ps1` | Script a sé, in sola lettura: registra in `data\porte_*.csv` le porte dinamiche usate da ogni processo, finché non premi `Ctrl+C` |
 
-## Per chi sviluppa
-
-- **Idee e miglioramenti previsti**: [`ROADMAP.md`](ROADMAP.md).
-- **Licenza**: MIT, vedi [`LICENSE`](LICENSE).
-- **Test**: non ci sono ancora test automatici. La struttura prevista è pytest in `tests\` e Pester in `tests\ps\`.
-
-## API locali
-
-| Endpoint | Descrizione |
-|---|---|
-| `GET /api/processes` | Elenco dei processi con risorse, descrizioni e contesto, più i dati di sistema |
-| `GET /api/details?pid=N` | Dettagli calcolati su richiesta: riga di comando, processi padre e figli, connessioni di rete |
-| `GET /api/icon?path=...` | Icona PNG dell'eseguibile (solo per processi in esecuzione) |
-| `GET /api/network?pings=20` | Esegue il test di rete (5-60 ping per destinazione) e restituisce stabilità, classifica DNS, dati della scheda e verdetti. Richiede circa 10 secondi; un solo test alla volta |
-| `GET /api/health` | Sentinella (conteggi e ultimi eventi), stato dell'analisi in corso, elenco dei report salvati |
-| `GET /api/health/report?id=...` | Report salvato in formato JSON |
-| `GET /api/health/file?id=...&name=REPORT.html` | File del report (`REPORT.html` o `REPORT.txt`) |
-| `POST /api/health/run?mode=quick&lang=it&days=90&windbg=skip` | Avvia l'analisi con la richiesta UAC (una sola alla volta) |
-| `POST /api/health/cancel` | Interrompe l'analisi in corso |
-| `POST /api/health/open?id=...` | Apre in Esplora file lo ZIP o la cartella del report |
-| `GET /api/health/history?days=90` | Eventi critici per giorno e categoria, con i segnaposto del Diario |
-| `GET /api/audit` · `POST /api/audit/refresh` | Voci del controllo del PC ed elenco dei programmi all'avvio / nuovo controllo |
-| `POST /api/actions/run` | Applica una o più modifiche (corpo JSON `{"items":[{"id":…,"params":{…}}]}`) |
-| `GET /api/journal` · `POST /api/journal/undo?id=` · `POST /api/journal/note` · `POST /api/journal/delete?id=` | Diario: elenco, annullamento, note manuali |
-| `GET /api/cleanup` · `POST /api/cleanup/scan` · `POST /api/cleanup/run` · `POST /api/cleanup/open?id=` | Pulizia: dimensioni, ricalcolo, svuotamento (`{"ids":[…]}`), apertura cartella |
-| `GET /api/bigfiles` · `POST /api/bigfiles/scan` · `POST /api/bigfiles/cancel` · `POST /api/bigfiles/reveal` · `POST /api/bigfiles/delete` | File più grandi: stato e risultati con avanzamento, avvio (`{"min":byte}`), interruzione, apertura in Esplora file (`{"path":…}`), eliminazione dei soli "rimasti senza uso" dell'ultima ricerca (`{"paths":[…],"permanent":false}`) |
-| `GET /api/gamemode` · `POST /api/gamemode/settings` · `POST /api/gamemode/on` · `POST /api/gamemode/off` | Modalità gioco |
-| `GET /api/bench` · `POST /api/bench/run` · `POST /api/bench/delete?id=` | Benchmark |
-| `GET /api/settings` · `POST /api/settings/autostart` | Avvio automatico e icona |
-| `POST /api/open` | Apre una pagina delle Impostazioni di Windows o un sito ufficiale (solo indirizzi ammessi) |
-| `POST /api/kill?pid=N` | Termina il processo (accetta solo richieste dalla dashboard stessa) |
-
-## Come aggiungere una descrizione
-
-Apri `knowledge.py` e aggiungi una voce al dizionario `KNOWN`, con il nome dell'eseguibile in minuscolo:
-
-```python
-"nomeprogramma.exe": ("App", "Cosa fa il programma, spiegato in modo semplice.", "sì"),
-```
-
-- **Categorie:** `Sistema`, `Servizio`, `Sicurezza`, `Driver`, `App`, `Sviluppo`, `Altro`.
-- **Si può chiudere:** `"sì"`, `"sconsigliato"` oppure `"no"` (critico per Windows).
-
-Riavvia il monitor per applicare le modifiche.
-
-## Test di rete da terminale
-
-```powershell
-python network.py       # 20 ping per destinazione (circa 10 secondi)
-python network.py 40    # test più lungo, utile per cogliere oscillazioni saltuarie
-```
-
-Stampa la stessa tabella mostrata dalla dashboard. Le query DNS del test sono in chiaro (UDP 53): se usi un DNS cifrato (DoH/DoT) o un filtro come AdGuard, i tempi reali possono differire di qualche millisecondo.
-
 ## Limitazioni note
 
 - Senza permessi di amministratore, alcuni processi di sistema non mostrano percorso, icona, firma e consumi di disco.
@@ -227,10 +278,22 @@ Stampa la stessa tabella mostrata dalla dashboard. Le query DNS del test sono in
 - Interrompendo un'analisi completa, eventuali processi figli già avviati (WinDbg, chkdsk) proseguono fino alla fine per conto loro.
 - I report in `crash_reports\` non vengono cancellati automaticamente.
 - L'interfaccia della dashboard è in italiano; i report di Crash Analyzer sono in italiano o in inglese.
-- Le richieste che modificano il sistema (`POST`) sono accettate solo dalla dashboard stessa: si controllano l'intestazione Origin e l'indirizzo Host (contro il DNS rebinding).
 - Il controllo del PC richiede 10-20 secondi e la misura della pulizia fino a un minuto: vengono preparati in background dopo l'avvio.
 - Pulizia: la cache di uv non si svuota finché è aperto un programma avviato con `uv` o `uvx` (la voce lo segnala). Per npm, pip, Yarn e pnpm si misura la cartella predefinita: se è stata spostata altrove, la dimensione mostrata non corrisponde. «Cache di npm» svuota i pacchetti scaricati, non i log né i pacchetti di `npx`, quindi non scende a zero.
 - La modalità gioco chiude i programmi come il pulsante X: quelli che chiedono di salvare restano aperti, a meno di attivare la chiusura forzata.
 - L'icona nell'area di notifica richiede la libreria `pystray` (in `requirements.txt`); senza, il monitor funziona lo stesso.
 - I dati del monitor (diario, benchmark, impostazioni, stato della modalità gioco) stanno in `data\`.
 - Funziona solo su Windows.
+
+## Contribuire
+
+Segnalazioni e proposte sono benvenute nelle [Issue](https://github.com/Kei333x/PC-control/issues). Prima di allegare schermate o report controlla che non contengano dati personali (nome del computer, percorsi, righe di comando).
+
+- Il modo più semplice per contribuire è [aggiungere la descrizione di un programma](#come-aggiungere-una-descrizione).
+- Idee e miglioramenti previsti: [`ROADMAP.md`](ROADMAP.md). Novità delle versioni: [`CHANGELOG.md`](CHANGELOG.md).
+- Vincoli del progetto: nessuna libreria esterna nell'interfaccia, compatibilità con Windows PowerShell 5.1, ogni modifica al sistema deve essere annullabile.
+- Non ci sono ancora test automatici. La struttura prevista è pytest in `tests\` e Pester in `tests\ps\`.
+
+## Licenza
+
+[MIT](LICENSE): puoi usarlo, modificarlo e ridistribuirlo liberamente. Il software è fornito così com'è, senza garanzie: le modifiche al sistema sono pensate per essere annullabili, ma usalo sotto la tua responsabilità.

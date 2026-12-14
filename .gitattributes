@@ -1,0 +1,2 @@
+# Conserva i file byte per byte: gli script .bat e .ps1 richiedono CRLF e, dove presente, il BOM
+* -text

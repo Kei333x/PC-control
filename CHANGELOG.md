@@ -10,6 +10,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/) e i
 - README: sezione «Per chi sviluppa»; `porte_log.ps1` nella struttura del progetto; opzione `--tray` tra i comandi da terminale.
 
 ### Modificato
+- README riorganizzato per chi arriva dal repository pubblico: riepilogo, avvio rapido, indice, nuova sezione «Privacy e sicurezza» (cosa esce verso internet, dati contenuti nei report di Crash Analyzer, limiti noti del server locale), sezioni «Contribuire» e «Licenza».
 - Crash Analyzer: la lingua predefinita del report è ora l'inglese (prima seguiva la lingua di Windows), sia da riga di comando e da `CrashAnalyzer.bat` sia nella dashboard e nell'API `/api/health/run`. L'italiano resta disponibile con `-Lang it`, il tasto `L` o il menu «Lingua del report».
 - ROADMAP: la prossima versione è la 2.2 (la 2.1 è già uscita); aggiunti i miglioramenti tecnici emersi dalla revisione.
 
