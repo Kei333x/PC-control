@@ -149,3 +149,47 @@ def test_game_mode_reopens_only_the_closed_program(game, monkeypatch, journal):
         {"name": "App.exe", "exe": str(good)}, {"name": "App.exe", "exe": str(other)}, {"name": "x.exe", "exe": r"\\server\share\x.exe"}]}))
     gamemode.deactivate()
     assert started == [str(good)]
+
+
+@pytest.mark.parametrize("run", [lambda code: runner.run("$Results['v'] = & {" + code + "}")["v"], lambda code: __import__("context")._powershell(code + " | ConvertTo-Json -Compress")])
+def test_powershell_loads_commands_only_from_system_folders(temp_dir, run):
+    modules, path, module = run("@($env:PSModulePath, $env:Path, (Get-Command Get-WinEvent).Module.ModuleBase)")
+    for p in modules.split(";") + path.split(";") + [module]:
+        assert p.lower().startswith(winsafe.WINDIR.lower())
+
+
+def test_safe_environment_comes_before_any_command():
+    assert runner._WRAPPER.startswith("{safe_env}")
+    code = open(os.path.join(os.path.dirname(runner.__file__), "crash_analyzer.ps1"), encoding="utf-8-sig").read()
+    before = code[code.index("\n)"):code.index("$env:PSModulePath =")]
+    assert not any("-" in line.split("#")[0] for line in before.splitlines()), "a command runs before the module path is restricted"
+
+
+@pytest.mark.parametrize("quote", "'‘’‚‛")
+def test_ps_quote_closes_no_string(temp_dir, quote):
+    text = f"a{quote}; throw 'x' #"
+    assert runner.run(f"$Results['v'] = {winsafe.ps_quote(text)}")["v"] == text
+
+
+def test_undo_that_lowers_security_asks_first(temp_dir, monkeypatch):
+    import actions
+    monkeypatch.setattr(actions, "needs_admin", lambda aid, params: False)
+    monkeypatch.setattr(actions, "_PRELUDE", actions._PRELUDE + """
+      function Confirm-Risk($what) { throw "asked: $what" }
+      function RegSet { throw 'changed without asking' }
+      function Set-NetFirewallProfile { throw 'changed without asking' }
+      function Set-MpPreference { throw 'changed without asking' }
+      function Enable-WindowsOptionalFeature { throw 'changed without asking' }""")
+    policies = r"HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+    batch = [("reg.restore", {"items": [{"path": policies, "name": "EnableLUA", "type": "DWord", "exists": e, "value": v}]}) for e, v in ((True, 0), (False, None), (True, 2))]
+    batch += [("reg.restore", {"items": [{"path": r"HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server", "name": "fDenyTSConnections", "type": "DWord", "exists": True, "value": 0}]}),
+              ("fw.restore", {"profiles": ["Public"]}), ("defender.rt.off", {}), ("smb1.on", {})]
+    assert all(actions.allowed(a, p) for a, p in batch)
+    assert all(r["msg"].startswith("asked: ") for r in actions._run_ps_batch(batch))
+
+
+def test_cleanup_does_not_follow_a_folder_replaced_by_a_link(tree, monkeypatch):
+    victim, outside = tree
+    monkeypatch.setattr(cleanup, "is_admin", lambda: False)
+    cleanup.cleaner._clean_one({"clean": "files", "paths": [str(victim / "link")]})
+    assert (outside / "precious.txt").exists()

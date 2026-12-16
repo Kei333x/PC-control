@@ -25,7 +25,7 @@ import psutil
 import cleanup
 import journal
 import runner
-from winsafe import EXPLORER
+from winsafe import EXPLORER, WINDIR, is_admin
 
 GB = 2 ** 30
 DEFAULT_MIN = GB          # default threshold
@@ -37,7 +37,6 @@ PARTIAL_AGE = 86400       # interrupted downloads: older than one day
 TMP_AGE = 7 * 86400       # generic .tmp files: older than one week
 DUMP_AGE = 30 * 86400     # crash dumps: older than one month
 
-WINDIR = os.environ.get("SystemRoot", r"C:\Windows")
 PROGRAMDATA = os.environ.get("ProgramData", r"C:\ProgramData")
 LOCAL = os.environ.get("LOCALAPPDATA", "")
 TEMP = os.environ.get("TEMP", "")
@@ -448,6 +447,8 @@ class BigFiles:
         path = o["path"]
         if not os.path.lexists(path):
             return True, "no longer existed"
+        if is_admin():
+            return False, "not available while the monitor runs as administrator: start it normally and try again"
         if not o["is_dir"] and in_use(path):
             return False, "the file is in use by a program: close it and try again"
         if not permanent and o.get("bin_ok"):

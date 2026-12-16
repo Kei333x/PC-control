@@ -27,6 +27,12 @@ function SetHex($k, $n, $hex) {
   if (-not $hex) { Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue }
   else { $b = [byte[]]@(for ($j = 0; $j -lt $hex.Length; $j += 2) { [Convert]::ToByte($hex.Substring($j, 2), 16) }); Set-ItemProperty -LiteralPath $k -Name $n -Value $b -Type Binary }
 }
+function Confirm-Risk($what) {
+  # Shown by the elevated script itself: the Journal is a file, its title could hide what the undo really does
+  Add-Type -AssemblyName System.Windows.Forms
+  $text = "PC-control is about to $what. This lowers the protection of this PC.`n`nContinue only if you asked for exactly this."
+  if ([Windows.Forms.MessageBox]::Show($text, 'PC-control', 'YesNo', 'Warning', 'Button2', 'DefaultDesktopOnly') -ne 'Yes') { throw 'Cancelled: nothing was changed.' }
+}
 function RegGet($p, $n) { try { $v = (Get-ItemProperty -LiteralPath $p -Name $n -ErrorAction Stop).$n; [ordered]@{ exists = $true; value = $v } } catch { [ordered]@{ exists = $false; value = $null } } }
 function RegSet($p, $n, $type, $v) { if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -Force | Out-Null }; New-ItemProperty -LiteralPath $p -Name $n -PropertyType $type -Value $v -Force | Out-Null }
 """
@@ -61,6 +67,10 @@ foreach ($i in @($P.items)) { $g = RegGet $i.path $i.name; $b += [ordered]@{ pat
 $r.before = $b
 """,
     "reg.restore": r"""
+foreach ($i in @($P.items)) {
+  if ($i.name -eq 'EnableLUA' -and "$($i.value)" -ne '1') { Confirm-Risk 'turn off UAC, the Windows permission prompt' }
+  if ($i.name -eq 'fDenyTSConnections' -and "$($i.value)" -ne '1') { Confirm-Risk 'allow Remote Desktop connections' }
+}
 foreach ($i in @($P.items)) { if ($i.exists) { RegSet $i.path $i.name $i.type $i.value } else { Remove-ItemProperty -LiteralPath $i.path -Name $i.name -ErrorAction SilentlyContinue } }
 """,
     "startup.toggle": r"""
@@ -110,18 +120,21 @@ Clear-DnsClientCache; $r.before = $b
 $r.before = @($P.profiles); Set-NetFirewallProfile -Profile @($P.profiles) -Enabled True
 """,
     "fw.restore": r"""
+Confirm-Risk "turn off the Windows firewall ($($P.profiles -join ', '))"
 Set-NetFirewallProfile -Profile @($P.profiles) -Enabled False
 """,
     "defender.rt": r"""
 Set-MpPreference -DisableRealtimeMonitoring $false
 """,
     "defender.rt.off": r"""
+Confirm-Risk 'turn off the real-time protection of Microsoft Defender'
 Set-MpPreference -DisableRealtimeMonitoring $true
 """,
     "smb1.off": r"""
 Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart | Out-Null
 """,
     "smb1.on": r"""
+Confirm-Risk 'turn on SMB1, an old and insecure file sharing protocol'
 Enable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -All -NoRestart | Out-Null
 """,
 }
@@ -140,6 +153,9 @@ TITLES = {
     "defender.rt": "Defender real-time protection turned back on",
     "smb1.off": "SMB1 turned off",
     "wsl.config": "Created .wslconfig",
+    "power.restore": "Previous power plan", "reg.restore": "Previous value of", "startup.restore": "Previous state of startup entries",
+    "nic.restore": "Previous power saving of the network adapter", "fw.restore": "Firewall turned OFF",
+    "defender.rt.off": "Defender real-time protection turned OFF", "smb1.on": "SMB1 turned ON", "wsl.restore": "Previous .wslconfig",
 }
 
 
@@ -190,6 +206,10 @@ def describe(aid, params):
         return f"{'Enabled' if params.get('enable') else 'Disabled'} at startup: {params.get('name')}"
     if aid == "svc.start":
         return f"Service {params.get('name')}: startup type {params.get('start')}"
+    if aid == "reg.restore":
+        return t + " " + ", ".join(f"{i.get('path')}\\{i.get('name')} = {i.get('value') if i.get('exists') else '(not set)'}" for i in params.get("items") or [])
+    if aid == "startup.restore":
+        return f"{t}: " + ", ".join(str(i.get("name")) for i in params.get("items") or [])
     if aid == "nic.power":
         return f"{t}: {params.get('name')}"
     return t
@@ -354,7 +374,7 @@ def open_target(uri):
     if OPEN_PAGES.fullmatch(uri):
         open_as_user(uri)
     elif uri in OPEN_TOOLS:
-        os.startfile(system_exe(uri))
+        open_as_user(system_exe(uri))
     else:
         return False
     return True
@@ -410,6 +430,15 @@ def run(items, record=True):
         if it not in known:
             out.append({"id": it.get("id"), "ok": False, "msg": "Action not allowed: these settings are not among those the monitor can change."})
     return out
+
+
+def describe_undo(entry_id):
+    """What the undo really does, from its content and not from the stored title."""
+    try:
+        e = journal.get(entry_id)
+        return describe(e["undo"]["action"], e["undo"]["params"])
+    except Exception:
+        return "unknown"
 
 
 def undo(entry_id):

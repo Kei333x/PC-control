@@ -19,12 +19,13 @@ from datetime import datetime
 
 import psutil
 
-from winsafe import CREATE_NO_WINDOW, EXPLORER, POWERSHELL, is_admin, is_link, ps_quote, verified_script
+from winsafe import CREATE_NO_WINDOW, EXPLORER, POWERSHELL, is_admin, open_folder, is_link, ps_quote, verified_script
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "crash_analyzer.ps1")
+with open(SCRIPT, "rb") as _f:
+    SCRIPT_BYTES = _f.read()  # read once: a copy modified while the monitor runs does not match and is not started
 REPORTS = os.path.join(HERE, "crash_reports")
-CREATE_NO_WINDOW = 0x08000000
 
 # ---------------------------------------------------------------- Sentinel
 
@@ -301,7 +302,7 @@ class Analyzer:
         if os.path.isfile(z):
             subprocess.Popen([EXPLORER, f"/select,{z}"])
         else:
-            os.startfile(d)
+            open_folder(d)
         return True
 
     def status(self):
@@ -329,9 +330,8 @@ class Analyzer:
             self.job = {"id": rid, "state": "starting", "mode": mode, "lang": lang, "days": days,
                         "started": time.time(), "step": 0, "total": 13 if mode == "full" else 8,
                         "text": "Waiting for Windows permission (UAC)…", "status_file": status_file, "message": ""}
-        with open(SCRIPT, "rb") as f:
-            args = verified_script(SCRIPT, f.read(), f"-Mode {ps_quote(mode)} -Lang {ps_quote(lang)} -Days {int(days)} -OutDir {ps_quote(out)}"
-                                   f" -Json -StatusFile {ps_quote(status_file)} -WinDbg {ps_quote(windbg)} -NoOpen")
+        args = verified_script(SCRIPT, SCRIPT_BYTES, f"-Mode {ps_quote(mode)} -Lang {ps_quote(lang)} -Days {int(days)} -OutDir {ps_quote(out)}"
+                               f" -Json -StatusFile {ps_quote(status_file)} -WinDbg {ps_quote(windbg)} -NoOpen")
         threading.Thread(target=self._run, args=(args,), daemon=True).start()
         return {"ok": True, "id": rid}
 
@@ -357,6 +357,8 @@ class Analyzer:
                 st = {}
             if job.get("state") == "cancelling":
                 job.update(state="cancelled", message="Analysis stopped.")
+            elif code == 87:
+                job.update(state="error", message="crash_analyzer.ps1 has changed since the monitor was started: restart the monitor.")
             elif st.get("state") == "done" and _report_dir(job["id"]):
                 job.update(state="done", step=job["total"], text=st.get("text", ""), message="")
             else:

@@ -16,7 +16,7 @@ import psutil
 
 import journal
 import runner
-from winsafe import CREATE_NO_WINDOW, is_admin
+from winsafe import CREATE_NO_WINDOW, WINDIR, is_admin, is_link, open_folder
 
 # PowerShell deletion that never goes through junctions and symbolic links: the link itself is removed, its target is
 # left alone. With administrator rights a link prepared by another program could otherwise delete anything.
@@ -42,7 +42,6 @@ function Remove-Tree($p) {
 """
 LOCAL = os.environ.get("LOCALAPPDATA", "")
 ROAMING = os.environ.get("APPDATA", "")
-WINDIR = os.environ.get("SystemRoot", r"C:\Windows")
 PROGRAMDATA = os.environ.get("ProgramData", r"C:\ProgramData")
 HOME = os.path.expanduser("~")
 
@@ -111,6 +110,9 @@ TARGETS = [
     {"id": "downloads", "group": "Review only", "title": "Downloads folder", "paths": [os.path.join(HOME, "Downloads")], "clean": "open",
      "note": "It contains your own files: the monitor does not empty it. Open it and delete by hand what you do not need.", "rec": False},
 ]
+
+
+NOT_ELEVATED = ("files", "cmd", "docker")  # cleanups not done with administrator rights, see _clean_one
 
 
 def _is_link(path):
@@ -205,11 +207,14 @@ class Cleaner:
         with self.lock:
             sizes = dict(self.sizes)
             out = []
+            admin = is_admin()
             for t in TARGETS:
                 if t["id"] not in sizes:
                     continue
+                blocked = admin and t["clean"] in NOT_ELEVATED
                 out.append({"id": t["id"], "group": t["group"], "title": t["title"], "size": sizes[t["id"]], "admin": bool(t.get("admin")),
-                            "note": t.get("note", ""), "recommended": t.get("rec", False), "close": t.get("close", []),
+                            "note": "Not available while the monitor runs as administrator." if blocked else t.get("note", ""),
+                            "recommended": t.get("rec", False) and not blocked, "close": t.get("close", []),
                             "open": t["clean"] == "open", "paths": [p for p in t["paths"] if p], "nototal": bool(t.get("nototal"))})
             return {"items": out, "updated": self.updated, "scanning": self.scanning, "busy": self.busy,
                     "total": sum(i["size"] or 0 for i in out if not i["open"] and not i["nototal"])}
@@ -218,10 +223,13 @@ class Cleaner:
 
     def _clean_one(self, t):
         kind = t["clean"]
+        if kind in NOT_ELEVATED and is_admin():
+            raise RuntimeError("not available while the monitor runs as administrator: it works in folders that any program "
+                               "can change. Start the monitor normally and try again")
         if kind == "files":
             cutoff = time.time() - t.get("age", 0)
             for p in t["paths"]:
-                if not p or not os.path.isdir(p):
+                if not p or not os.path.isdir(p) or is_link(p):
                     continue
                 for entry in os.scandir(p):
                     try:
@@ -234,9 +242,6 @@ class Cleaner:
                     except OSError:
                         pass  # file in use: it stays
             return ""
-        if kind in ("cmd", "docker") and is_admin():
-            raise RuntimeError("not available while the monitor runs as administrator: this tool is installed in a folder that "
-                               "any program can change. Start the monitor normally and try again")
         if kind == "cmd":
             cmd = list(t["cmd"])
             exe = _which(cmd[0]) or cmd[0]
@@ -318,7 +323,7 @@ class Cleaner:
     def open_folder(self, tid):
         t = next((t for t in TARGETS if t["id"] == tid), None)
         if t and t["paths"] and os.path.isdir(t["paths"][0]):
-            os.startfile(t["paths"][0])
+            open_folder(t["paths"][0])
             return True
         return False
 

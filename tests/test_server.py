@@ -167,3 +167,46 @@ def test_kill_refuses_critical_processes_and_the_monitor(child, monkeypatch):
     assert child.is_running()
     assert monitor.kill(os.getpid(), "python.exe", 0)["ok"] is False
     assert monitor.KNOWN["csrss.exe"][2] == "no"
+
+
+def test_page_gives_no_key_to_other_users(server, monkeypatch):
+    monkeypatch.setattr(monitor, "_same_user", lambda client: False)
+    assert monitor.TOKEN.encode() not in call("GET", "/", key=None)[2]
+
+
+def test_same_user_recognizes_the_owner_of_the_connection(server, monkeypatch):
+    with socket.create_connection((monitor.HOST, monitor.PORT)) as s:
+        assert monitor._same_user(s.getsockname()) is True
+        monkeypatch.setattr(monitor, "_FORWARDERS", {psutil.Process().name().lower()})
+        assert monitor._same_user(s.getsockname()) is False
+    assert monitor._same_user(("127.0.0.1", 1)) is False
+
+
+@pytest.mark.parametrize("path, body", [("/api/kill", {"pid": 99999999, "name": "x", "started": 1}), ("/api/journal/undo?id=x", {}), ("/api/cleanup/run", {"ids": ["temp"]}),
+                                        ("/api/bigfiles/delete", {"paths": ["x"]}), ("/api/gamemode/on", {}), ("/api/health/run", {})])
+def test_elevated_monitor_changes_nothing_without_confirmation(server, monkeypatch, path, body):
+    asked = []
+    monkeypatch.setattr(monitor, "is_admin", lambda: True)
+    monkeypatch.setattr(monitor, "confirm", lambda text: asked.append(text))
+    for owner, name in ((monitor, "kill"), (monitor.actions, "undo"), (monitor.cleanup.cleaner, "clean"), (monitor.bigfiles.scanner, "delete"),
+                        (monitor.gamemode, "activate"), (monitor.health.analyzer, "start")):
+        monkeypatch.setattr(owner, name, lambda *a, **k: pytest.fail("executed"))
+    status, _, data = call("POST", path, body)
+    assert status == 200 and json.loads(data)["ok"] is False and len(asked) == 1
+
+
+def test_kill_refuses_nan(child):
+    assert monitor.kill(child.pid, child.name(), float("nan"))["ok"] is False
+    assert child.is_running()
+
+
+def test_port_can_be_reused_right_after_a_restart(monkeypatch):
+    first = monitor.Server((monitor.HOST, 0), monitor.Handler)
+    port = first.server_address[1]
+    monkeypatch.setattr(monitor, "PORT", port)
+    threading.Thread(target=first.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    for _ in range(20):  # the server closes first: its connections stay in TIME_WAIT
+        assert call("GET", "/api/settings", key=None)[0] == 403
+    first.shutdown()
+    first.server_close()
+    monitor.Server((monitor.HOST, port), monitor.Handler).server_close()

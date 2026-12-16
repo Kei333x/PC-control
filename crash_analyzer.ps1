@@ -30,10 +30,14 @@ $ScriptVersion = '2.0.0'
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
-# A PSModulePath inherited from PowerShell 7 prevents Windows PowerShell 5.1 from loading its own modules (Storage, PnpDevice...)
-if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) {
-  $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -and $_ -notmatch '\\PowerShell\\7|\\Documents\\PowerShell\\' }) -join ';'
-}
+# Only folders that need administrator rights to be changed: by default PowerShell loads commands from the user's Documents
+# folder first, and programs from the user's PATH. It also drops the PowerShell 7 modules, which break Windows PowerShell 5.1.
+$SysDir = [Environment]::SystemDirectory
+$WinRoot = [IO.Path]::GetDirectoryName($SysDir)
+$ProgDir = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+$env:SystemRoot = $WinRoot; $env:windir = $WinRoot
+$env:PSModulePath = "$PSHOME\Modules;$SysDir\WindowsPowerShell\v1.0\Modules"
+$env:Path = "$SysDir;$WinRoot;$SysDir\Wbem;$SysDir\WindowsPowerShell\v1.0;$ProgDir\NVIDIA Corporation\NVSMI"
 try { [Threading.Thread]::CurrentThread.CurrentCulture = 'en-US' } catch {}
 
 # ---------------------------------------------------------------- parameters (also from environment variables)
@@ -806,7 +810,9 @@ if ($Full) {
   if (-not $toAnalyze.Count) { Info (L 'No dumps to analyze.' 'Nessun dump da analizzare.') }
   else {
     $cdb = Find-Cdb
-    if (-not $cdb -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    # winget from its protected package folder, not from the user's one
+    $winget = @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.InstallLocation 'winget.exe' } | Where-Object { Test-Path -LiteralPath $_ }) | Select-Object -First 1
+    if (-not $cdb -and $winget) {
       $doInstall = switch ($WinDbg) {
         'install' { $true }
         'ask' { (Read-Host (L '    WinDbg (free Microsoft debugger) is not installed. Install it now to analyze the dumps? [Y/n]' '    WinDbg (debugger gratuito di Microsoft) non è installato. Installarlo ora per analizzare i dump? [S/n]')) -notmatch '^[nN]' }
@@ -814,7 +820,7 @@ if ($Full) {
       }
       if ($doInstall) {
         Info (L 'Installing WinDbg with winget...' 'Installazione di WinDbg con winget...')
-        winget install --id Microsoft.WinDbg -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
+        & $winget install --id Microsoft.WinDbg -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
         $cdb = Find-Cdb
       }
     }
@@ -853,7 +859,7 @@ if ($Full) {
 
   # ---- chkdsk
   Step ((L 'Checking the {0} file system (read-only chkdsk)' 'Controllo del file system di {0} (chkdsk in sola lettura)') -f $env:SystemDrive)
-  $out = Clean-Lines (cmd /c "chkdsk $env:SystemDrive 2>&1")
+  $out = Clean-Lines (& "$SysDir\cmd.exe" /c "$SysDir\chkdsk.exe $env:SystemDrive 2>&1")
   $rc = $LASTEXITCODE
   $out | Out-File (Join-Path $RawDir 'chkdsk.txt') -Encoding UTF8
   $Tests[(L 'chkdsk (read-only)' 'chkdsk (sola lettura)')] = $(if ($rc -eq 0) { L 'OK - no errors' 'OK - nessun errore' } else { (L 'ERRORS FOUND (exit code {0}) - see data\chkdsk.txt' 'ERRORI TROVATI (codice {0}) - vedi data\chkdsk.txt') -f $rc })

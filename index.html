@@ -225,8 +225,8 @@ input[type=text]{padding:8px 11px;border-radius:9px;border:1px solid var(--line)
   <button class="tab" data-view="journal">Journal</button>
 </div>
 
+<div id="lostNote" class="alert" hidden>This page is no longer connected to the monitor. Reload it or, if this note stays, open the dashboard from the monitor icon in the notification area.</div>
 <div id="view-proc">
-<div id="lostNote" class="alert" hidden>This page is no longer connected to the monitor. Reload it; if the monitor runs as administrator, open the dashboard from its icon in the notification area.</div>
 <div id="adminNote" class="notice" hidden>ℹ️ The monitor is not running as administrator: the path, description and resource usage of some system processes may not be visible. Use <b>“Start as administrator.bat”</b> to see everything.</div>
 
 <div class="toolbar">
@@ -406,11 +406,9 @@ let data = {processes:[],system:{}}, sortKey="cpu", sortDir=-1, cat="All", group
 let selected = null; // {type:'pid', pid} | {type:'group', name}
 
 const $ = id => document.getElementById(id);
-// Session key: the server writes it in the page; it stays in this tab so that reloading works when the monitor is elevated
-const [KEY="",READ_KEY=""] = (()=>{
-  const given=document.querySelector('meta[name="session-key"]').content;
-  try{ if(given) sessionStorage.setItem("session-key",given); return (given||sessionStorage.getItem("session-key")||"").split(" "); }catch(e){ return given.split(" "); }
-})();
+// Session key written by the server in the page. Kept only in memory: browsers save their storage in files that other programs can read
+const [KEY="",READ_KEY=""] = document.querySelector('meta[name="session-key"]').content.split(" ");
+try{ sessionStorage.removeItem("session-key"); }catch(e){}
 if(location.pathname.startsWith("/open/")) history.replaceState(null,"","/");
 async function api(url, opt={}){
   const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),"X-Session-Key":KEY}});
@@ -777,7 +775,7 @@ function renderHealth(){
   const reps=health.reports||[];
   $("h-report-panel").hidden=!reps.length;
   const sel=$("h-reports"), cur=sel.value;
-  sel.innerHTML = reps.map(r=>`<option value="${esc(r.id)}">${fmtIso(r.generated)} · ${r.mode==="full"?"full":"quick"} · ${r.days} days · ${r.lang.toUpperCase()}${r.high?` · ${r.high} severe`:""}</option>`).join("");
+  sel.innerHTML = reps.map(r=>`<option value="${esc(r.id)}">${fmtIso(r.generated)} · ${r.mode==="full"?"full":"quick"} · ${esc(r.days)} days · ${esc(String(r.lang).toUpperCase())}${r.high?` · ${r.high} severe`:""}</option>`).join("");
   const justDone = j && j.state==="done" && lastJobState && lastJobState!=="done";
   lastJobState = j?.state || null;
   const want = justDone ? j.id : (cur && reps.some(r=>r.id===cur) ? cur : reps[0]?.id);
@@ -807,7 +805,7 @@ function renderReport(){
   const evs=(r.events||[]).filter(e=>(reportCat==="all"||e.cat===reportCat)&&(showMinor||e.sev!=="low"));
   const lbl=r.labels||{};
   el.innerHTML=`
-    <div class="sub" style="margin-top:6px">${esc(r.computer)} · ${esc(r.model)} · ${fmtIso(r.generated)} · last ${r.days} days · ${r.mode==="full"?"full analysis":"quick analysis"} · duration ${fmtDur(r.duration||0)} · Crash Analyzer ${esc(r.version)}</div>
+    <div class="sub" style="margin-top:6px">${esc(r.computer)} · ${esc(r.model)} · ${fmtIso(r.generated)} · last ${esc(r.days)} days · ${r.mode==="full"?"full analysis":"quick analysis"} · duration ${fmtDur(r.duration||0)} · Crash Analyzer ${esc(r.version)}</div>
     <div class="main-hyp">${esc(r.main)}</div>
     <div class="ctl" style="margin-bottom:12px">
       <a class="btn" href="/api/health/file?id=${encodeURIComponent(r.id)}&name=REPORT.html&k=${READ_KEY}" target="_blank" rel="noopener">Open the full report ↗</a>
@@ -998,7 +996,7 @@ async function runActions(list, skipConfirm=false){
   toast(admin?"Waiting for Windows permission…":"Applying…");
   let r;
   try{ r=await post("/api/actions/run",{uids:list.map(a=>a.uid)}); }catch(e){ toast("Server unreachable."); return; }
-  const res=r.results||[], bad=res.filter(x=>!x.ok), unsaved=res.filter(x=>x.ok&&!x.journal);
+  const res=r.results||[{ok:false,msg:r.msg}], bad=res.filter(x=>!x.ok), unsaved=res.filter(x=>x.ok&&!x.journal);
   if(unsaved.length) await modal("Changes not saved in the Journal", unsaved.map(u=>`<div class="alert" style="margin:6px 0">${esc(u.msg)}</div>`).join(""), "OK", null);
   if(bad.length) await modal("Some changes failed", bad.map(b=>`<div class="alert" style="margin:6px 0">${esc(b.msg||b.id)}</div>`).join(""), "OK", null);
   else if(!unsaved.length) toast(res.length===1?"Change applied. You can undo it from the Journal.":`${res.length} changes applied. You can undo them from the Journal.`);
@@ -1194,7 +1192,7 @@ function renderBench(){
   if(!res.some(r=>r.id===benchA)||benchA===benchB) benchA=(res.find(r=>r.id!==benchB)||{}).id;
   const A=res.find(r=>r.id===benchA), B=res.find(r=>r.id===benchB);
   const get=(r,k)=>{ if(!r) return null; const [g,f]=k.split("."); return r[g]?.[f]??null; };
-  const opt=sel=>res.map(r=>`<option value="${r.id}" ${r.id===sel?"selected":""}>${esc(r.label)} · ${fmtDate(r.ts)}</option>`).join("");
+  const opt=sel=>res.map(r=>`<option value="${esc(r.id)}" ${r.id===sel?"selected":""}>${esc(r.label)} · ${fmtDate(r.ts)}</option>`).join("");
   $("b-compare").innerHTML=`<div class="ctl" style="margin-bottom:8px">${A?`<label>Before <select id="b-a">${opt(benchA)}</select></label>`:""}<label>${A?"After":"Result"} <select id="b-b">${opt(benchB)}</select></label></div>
     <div class="tbl-wrap"><table><thead><tr><th>Metric</th>${A?`<th class="num">Before</th>`:""}<th class="num">${A?"After":"Value"}</th>${A?`<th class="num">Difference</th>`:""}</tr></thead><tbody>
     ${b.metrics.map(m=>{ const a=get(A,m.key), v=get(B,m.key);
@@ -1229,7 +1227,7 @@ async function loadJournal(){
     <div><div class="t">${esc(e.title)}</div>${e.detail&&e.detail!==e.message?`<div class="why">${esc(e.detail)}</div>`:""}
       ${!e.ok?`<div class="why" style="color:var(--bad)">Failed: ${esc(e.message)}</div>`:e.message&&e.message!==e.detail?`<div class="why">${esc(e.message)}</div>`:""}
       ${e.undone?`<div class="why">Undone on ${fmtDate(e.undone)}</div>`:""}</div>
-    <div class="acts">${e.undo&&!e.undone?`<button class="btn" data-u="${e.id}">↶ Undo</button>`:""}${e.kind==="note"?`<button class="linkbtn" data-d="${e.id}">Delete</button>`:""}</div></div>`).join("")
+    <div class="acts">${e.undo&&!e.undone?`<button class="btn" data-u="${esc(e.id)}">↶ Undo</button>`:""}${e.kind==="note"?`<button class="linkbtn" data-d="${esc(e.id)}">Delete</button>`:""}</div></div>`).join("")
     : `<div class="sub">The journal is empty: changes made from the Optimization, Cleanup and Tools tabs will appear here.</div>`);
   $("j-list").querySelectorAll("[data-u]").forEach(b=>b.onclick=async()=>{
     const e=es.find(x=>x.id===b.dataset.u);

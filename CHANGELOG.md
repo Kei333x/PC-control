@@ -12,14 +12,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Automated tests for the Journal, the event log, the local server, the actions and the deletions: pytest in `tests\`, Pester in `tests\ps\`.
 
 ### Security
-- Session key: every API request must carry a key created at each start and written only in the dashboard page. Icons and report files use a separate, weaker key. When the monitor runs as administrator, the page gets the key only through a single-use address opened by the monitor or by its icon, so that other programs cannot obtain administrator rights through it.
+- Session key: every API request must carry a key created at each start and written only in the dashboard page. Icons and report files use a separate, weaker key. The page receives the key only if it is opened by a program of the same Windows user, not by other users, containers or virtual machines. When the monitor runs as administrator, it takes a single-use address opened by the monitor or by its icon, and each change is also confirmed in a Windows dialog that shows what will be done.
 - `Host` and `Origin` are now checked on every request, reads included: a website could read processes and the Journal through DNS rebinding.
 - The page can no longer be embedded in other sites and has a Content Security Policy; `REPORT.html` is opened isolated from the dashboard.
-- Optimization: the page only says which proposal to apply, settings and values are decided by the server. Apply and undo accept only a closed list of registry values, services and options, even if the Journal file was modified.
+- Optimization: the page only says which proposal to apply, settings and values are decided by the server. Apply and undo accept only a closed list of registry values, services and options. An undo that turns off UAC, the firewall or Defender, or turns on Remote Desktop or SMB1, asks for a separate confirmation, because the Journal file could have been modified.
 - Ending a process: the server checks that the PID still belongs to the same process and refuses the ones critical for Windows.
-- Scripts run with administrator rights are verified before they start (SHA-256 fingerprint in the command line) and their output never overwrites an existing file. The compaction of the Docker disk no longer uses a script file with a fixed name.
-- Deletions with administrator rights never go through junctions and symbolic links.
-- With the monitor running as administrator, the browser and the apps reopened by game mode start without those rights, and the cleanups that use npm, pip, uv, Yarn, pnpm, .NET and Docker are not available.
+- Scripts run with administrator rights are verified before they start (SHA-256 fingerprint in the command line) and their output never overwrites an existing file. PowerShell loads commands only from Windows folders: a module placed in the user's Documents could run with administrator rights. `crash_analyzer.ps1` and `index.html` are read once at startup. The compaction of the Docker disk no longer uses a script file with a fixed name.
+- Deletions with administrator rights do not go through junctions and symbolic links, and neither does the cleanup of temporary files.
+- With the monitor running as administrator, the browser and the apps reopened by game mode start without those rights, and the cleanups of user folders, development tools and Docker and the deletion of large files and leftovers are not available.
 - Game mode accepts only program names without wildcards and reopens only the programs it closed. The "Open" button opens only Windows pages. Windows tools are started with their full path.
 - Only one monitor can listen on the port; malformed or oversized requests are refused.
 

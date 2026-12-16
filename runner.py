@@ -11,11 +11,10 @@ import subprocess
 import tempfile
 
 from health import ElevatedProcess, is_admin
-from winsafe import CREATE_NO_WINDOW, POWERSHELL, ps_quote, verified_script
+from winsafe import CREATE_NO_WINDOW, POWERSHELL, PS_SAFE_ENV, ps_quote, verified_script
 
-_WRAPPER = """$ErrorActionPreference = 'Stop'
+_WRAPPER = """{safe_env}$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-if ($env:PSModulePath) {{ $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object {{ $_ -and $_ -notmatch '\\\\PowerShell\\\\7|\\\\Documents\\\\PowerShell\\\\' }}) -join ';' }}
 $Results = [ordered]@{{}}
 $In = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{params}')) | ConvertFrom-Json
 try {{
@@ -39,12 +38,11 @@ def run(body, params=None, admin=False, timeout=900):
     With admin=True the UAC prompt appears (unless the monitor is already running as administrator).
     Raises RunError("cancelled") if the user declines the prompt."""
     tmp = tempfile.gettempdir()
-    tag = secrets.token_hex(16)
-    script = os.path.join(tmp, f"mp-run-{tag}.ps1")
-    out = os.path.join(tmp, f"mp-run-{tag}-out.json")
+    script = os.path.join(tmp, f"mp-run-{secrets.token_hex(16)}.ps1")
+    out = os.path.join(tmp, f"mp-run-{secrets.token_hex(16)}-out.json")  # another name: the script's one must not reveal it
     # Parameters travel inside the script as Base64 data: one fingerprint covers the code and the values
     data = base64.b64encode(json.dumps(params or {}).encode("utf-8")).decode("ascii")
-    text = _WRAPPER.format(params=data, out=ps_quote(out), body=body)
+    text = _WRAPPER.format(safe_env=PS_SAFE_ENV, params=data, out=ps_quote(out), body=body)
     try:
         with open(script, "x", encoding="utf-8", newline="") as f:
             f.write(text)

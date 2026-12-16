@@ -10,7 +10,7 @@ import time
 import winreg
 from ctypes import wintypes
 
-from winsafe import CREATE_NO_WINDOW, POWERSHELL
+from winsafe import CREATE_NO_WINDOW, POWERSHELL, PS_SAFE_ENV
 
 # ---------------------------------------------------------------- open windows
 
@@ -92,7 +92,7 @@ $g = Get-CimInstance Win32_VideoController | ForEach-Object { [pscustomobject]@{
 
 
 def _powershell(script, stdin=None, timeout=120):
-    script = "[Console]::InputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + script
+    script = "[Console]::InputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + PS_SAFE_ENV + script
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
     # Without PSModulePath: if inherited from PowerShell 7 it prevents Windows PowerShell from loading its modules
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}

@@ -36,7 +36,7 @@ import network
 import tray
 from gpu import GpuMonitor, ENGINE_NAMES
 from knowledge import KNOWN, CATEGORY_BY_PATH, MUST_BE_SYSTEM32
-from winsafe import is_admin, open_as_user
+from winsafe import confirm, is_admin, open_as_user
 
 __version__ = "2.1.0"
 HOST, PORT = "127.0.0.1", 8765
@@ -438,7 +438,7 @@ def kill(pid, name, started):
         return {"ok": False, "message": "This process cannot be ended."}
     try:
         p = psutil.Process(pid)
-        if p.name() != name or abs(p.create_time() - started) > 0.01:
+        if p.name() != name or not abs(p.create_time() - started) <= 0.01:  # written so that NaN is refused
             return {"ok": False, "message": "This PID now belongs to another process: nothing was ended."}
         known = classify(name, "")[0]
         if known and known[2] == "no":
@@ -471,11 +471,28 @@ _open_keys = {}  # single-use key -> expiry
 _open_keys_lock = threading.Lock()
 
 
+with open(os.path.join(HERE, "index.html"), encoding="utf-8") as _f:
+    PAGE = _f.read()  # read once: a page modified while the monitor runs must not receive the key
+
+# Programs that forward connections coming from containers and virtual machines
+_FORWARDERS = {"com.docker.backend.exe", "vpnkit.exe", "wslrelay.exe", "wslhost.exe", "svchost.exe", "system"}
+
+
+def _same_user(client):
+    """True if the connection comes from a program of this user: other users of the PC can reach 127.0.0.1 too."""
+    try:
+        for c in psutil.net_connections("tcp"):
+            if c.pid and c.laddr and c.raddr and tuple(c.laddr) == client[:2] and c.raddr.port == PORT:
+                p = psutil.Process(c.pid)
+                return p.username() == psutil.Process().username() and p.name().lower() not in _FORWARDERS
+    except (psutil.Error, OSError):
+        pass
+    return False
+
+
 def dashboard_url():
-    """Address that opens the dashboard. When the server is elevated the page does not hand the session key to anyone who asks:
-    otherwise any program could obtain administrator rights through it. It takes a single-use address, created here."""
-    if not is_admin():
-        return f"http://{HOST}:{PORT}"
+    """Single-use address that opens the dashboard with the session key. The plain address also works, but only for programs
+    of the same user and only if the server is not elevated: otherwise any program could ask for the key."""
     key = secrets.token_urlsafe(32)
     with _open_keys_lock:
         _open_keys[key] = time.time() + 60
@@ -489,6 +506,17 @@ def open_dashboard():
 def _use_open_key(key):
     with _open_keys_lock:
         return _open_keys.pop(key, 0) > time.time()
+
+
+class _Declined(Exception):
+    pass
+
+
+def _approve(what):
+    """With an elevated monitor no UAC prompt appears: each change is confirmed in a dialog that shows what will really happen.
+    The session key alone, which a program could read from the browser, is therefore not enough to use administrator rights."""
+    if is_admin() and not confirm(f"The dashboard asks to use administrator rights for:\n\n{what[:1500]}\n\nContinue?"):
+        raise _Declined
 
 
 class _BadRequest(Exception):
@@ -530,10 +558,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _page(self, with_key):
-        with open(os.path.join(HERE, "index.html"), encoding="utf-8") as f:
-            page = f.read()
         nonce = secrets.token_urlsafe(16)
-        page = page.replace("<script>", f'<script nonce="{nonce}">', 1)
+        page = PAGE.replace("<script>", f'<script nonce="{nonce}">', 1)
         if with_key:
             page = page.replace('<meta name="session-key" content="">', f'<meta name="session-key" content="{TOKEN} {READ_KEY}">', 1)
         self._send(200, page, "text/html; charset=utf-8",
@@ -560,8 +586,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             url = urlparse(self.path)
             if not self._allowed(url):
+                self._discard_body()
                 return self._send(403, json.dumps({"ok": False, "message": "Request not allowed."}))
             method(url)
+        except _Declined:
+            msg = "Nothing was changed: not confirmed in the Windows dialog."
+            self._send(200, json.dumps({"ok": False, "message": msg, "msg": msg}))
         except _BadRequest as e:
             self._send(e.code, json.dumps({"ok": False, "message": str(e), "msg": str(e)}))
         except (ConnectionError, TimeoutError):
@@ -587,7 +617,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _get(self, url):
         if url.path in ("/", "/index.html"):
-            self._page(with_key=not is_admin())
+            self._page(with_key=not is_admin() and _same_user(self.client_address))
         elif url.path.startswith("/open/"):
             self._page(with_key=_use_open_key(url.path[len("/open/"):]))
         elif url.path == "/api/processes":
@@ -678,6 +708,12 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, "{}")
 
+    def _discard_body(self):
+        """Closing a connection with unread data makes Windows drop the answer too."""
+        length = self.headers.get("Content-Length") or "0"
+        if length.isascii() and length.isdigit() and len(length) < 9 and int(length) <= MAX_BODY:
+            self.rfile.read(int(length))
+
     def _body(self):
         length = self.headers.get("Content-Length") or "0"
         if not (length.isascii() and length.isdigit()):
@@ -711,10 +747,12 @@ class Handler(BaseHTTPRequestHandler):
             items = audit.auditor.resolve(uids)
             if not items or None in items:
                 return self._send(200, json.dumps({"results": [{"id": "", "ok": False, "msg": "Nothing was changed: the check-up has changed in the meantime. Refresh it and try again."}]}))
+            _approve("\n".join(actions.describe(i["id"], i["params"]) for i in items))
             res = actions.run(items)
             audit.auditor.refresh_async()
             return self._send(200, json.dumps({"results": res}))
         if url.path == "/api/journal/undo":
+            _approve("Undo. " + actions.describe_undo(q.get("id", [""])[0]))
             res = actions.undo(q.get("id", [""])[0])
             audit.auditor.refresh_async()
             return self._send(200, json.dumps(res))
@@ -736,6 +774,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"ok": True}))
         if url.path == "/api/cleanup/run":
             ids = [str(i) for i in self._list(self._body(), "ids")]
+            _approve("Cleanup:\n" + "\n".join(t["title"] for t in cleanup.TARGETS if t["id"] in ids))
             return self._send(200, json.dumps(cleanup.cleaner.clean(ids)))
         if url.path == "/api/cleanup/open":
             return self._send(200, json.dumps({"ok": cleanup.cleaner.open_folder(q.get("id", [""])[0])}))
@@ -752,10 +791,12 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/bigfiles/delete":
             b = self._body()
             paths = [str(p) for p in self._list(b, "paths") if isinstance(p, str)]
+            _approve(f"Delete {len(paths)} items:\n" + "\n".join(paths))
             return self._send(200, json.dumps(bigfiles.scanner.delete(paths, permanent=b.get("permanent") is True)))
         if url.path == "/api/gamemode/settings":
             return self._send(200, json.dumps({"ok": True, "settings": gamemode.save_settings(self._body())}))
         if url.path == "/api/gamemode/on":
+            _approve("Game mode, closes:\n" + "\n".join(gamemode.settings()["apps"]))
             return self._send(200, json.dumps(gamemode.activate()))
         if url.path == "/api/gamemode/off":
             return self._send(200, json.dumps(gamemode.deactivate()))
@@ -776,6 +817,7 @@ class Handler(BaseHTTPRequestHandler):
             b = self._body()
             if type(b.get("pid")) is not int or not isinstance(b.get("name"), str) or type(b.get("started")) not in (int, float):
                 raise _BadRequest(400, "Invalid parameters.")
+            _approve(f"End process {b['name'][:200]} (PID {b['pid']})")
             self._send(200, json.dumps(kill(b["pid"], b["name"], b["started"])))
         elif url.path == "/api/health/run":
             q = parse_qs(url.query)
@@ -788,6 +830,7 @@ class Handler(BaseHTTPRequestHandler):
                 days = 90
             if mode not in ("quick", "full") or lang not in ("it", "en") or windbg not in ("install", "skip"):
                 return self._send(400, json.dumps({"ok": False, "message": "Invalid parameters."}))
+            _approve(f"Crash Analyzer, {mode} analysis" + (" with WinDbg installation" if windbg == "install" else ""))
             self._send(200, json.dumps(health.analyzer.start(mode, lang, days, windbg)))
         elif url.path == "/api/health/cancel":
             self._send(200, json.dumps(health.analyzer.cancel()))
