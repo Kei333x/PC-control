@@ -304,7 +304,7 @@ Reports and proposals are welcome in [Issues](https://github.com/Kei333x/PC-cont
 - The easiest way to contribute is to [add a program description](#how-to-add-a-description).
 - Ideas and planned improvements: [`ROADMAP.md`](ROADMAP.md). Release notes: [`CHANGELOG.md`](CHANGELOG.md).
 - Project constraints: no external libraries in the interface, compatibility with Windows PowerShell 5.1, every change to the system must be undoable.
-- There are no automated tests yet. The planned structure is pytest in `tests\` and Pester in `tests\ps\`.
+- Automated tests cover the Journal and the reading of the event log so far: `python -m pytest` (needs `pip install -r requirements-dev.txt`) and `powershell.exe -NoProfile -Command "Invoke-Pester .\tests\ps"` (Pester 3.4, included in Windows). They use temporary folders and do not change the system.
 
 ## License
 

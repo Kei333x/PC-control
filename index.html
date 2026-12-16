@@ -522,6 +522,8 @@ function renderStats(){
     b.className="hbadge "+(n?"bad":"ok");
     b.textContent = n ? `⚠ ${n} critical event${n===1?"":"s"} since startup` : "✓ No critical errors since startup";
     $("tabHealthCnt").hidden=!n; $("tabHealthCnt").textContent=n;
+  } else if(s.health&&s.health.error){
+    $("hbadge").className="hbadge"; $("hbadge").textContent="⚠ Health: event log not readable"; $("tabHealthCnt").hidden=true;
   }
   if(s.net&&s.net.up){
     $("s-net").textContent=`↓ ${fmtRate(s.net.rx)}  ↑ ${fmtRate(s.net.tx)}`;
@@ -739,7 +741,7 @@ function renderHealth(){
   $("h-recent").innerHTML = rec.length ? `<div class="tbl-wrap"><table><thead><tr><th>When</th><th>Type</th><th>Source</th><th>Message</th></tr></thead><tbody>
     ${rec.map(r=>`<tr><td style="white-space:nowrap">${fmtTs(r.ts)}${r.since_boot?' <span class="sev HIGH">since startup</span>':""}</td><td>${esc(r.label)}</td><td style="white-space:nowrap">${esc(r.provider)} ${r.id}</td><td class="sub">${esc(r.msg||"(no message)")}</td></tr>`).join("")}
     </tbody></table></div><div class="sub" style="margin-top:6px">Updated ${fmtTs(s.updated)}. Showing the latest 10 events from the last 7 days.</div>`
-    : `<div class="sub">No critical events in the last 7 days.</div>`;
+    : `<div class="sub">${s.ok?"No critical events in the last 7 days.":s.error?"Events not available: the event log could not be read.":"Reading events…"}</div>`;
 
   // analysis in progress
   const j=health.job, running = j && ["starting","running","cancelling"].includes(j.state);
@@ -870,7 +872,7 @@ $("hist-table-btn").onclick=()=>{ histTable=!histTable; $("hist-table-btn").text
 window.addEventListener("resize",()=>{ if(view==="health"&&histData&&!histTable) renderHist(); });
 function renderHist(){
   const el=$("hist"), d=histData;
-  if(!d||!d.dates){ el.innerHTML=`<div class="sub">History not available.</div>`; return; }
+  if(!d||!d.dates){ el.innerHTML=d&&d.error?`<div class="alert">Event log not readable: ${esc(d.error)}</div>`:`<div class="sub">History not available.</div>`; return; }
   const n=d.dates.length, tot=d.dates.map((_,i)=>SERIES.reduce((s,k)=>s+d.series[k][i],0));
   const dayLabel=s=>new Date(s+"T12:00").toLocaleDateString("en-GB",{weekday:"short",day:"2-digit",month:"2-digit"});
   const markersByDay={};
@@ -982,9 +984,10 @@ async function runActions(list, skipConfirm=false){
   toast(admin?"Waiting for Windows permission…":"Applying…");
   let r;
   try{ r=await post("/api/actions/run",{items:list.map(a=>({id:a.id,params:a.params}))}); }catch(e){ toast("Server unreachable."); return; }
-  const res=r.results||[], bad=res.filter(x=>!x.ok);
+  const res=r.results||[], bad=res.filter(x=>!x.ok), unsaved=res.filter(x=>x.ok&&!x.journal);
+  if(unsaved.length) await modal("Changes not saved in the Journal", unsaved.map(u=>`<div class="alert" style="margin:6px 0">${esc(u.msg)}</div>`).join(""), "OK", null);
   if(bad.length) await modal("Some changes failed", bad.map(b=>`<div class="alert" style="margin:6px 0">${esc(b.msg||b.id)}</div>`).join(""), "OK", null);
-  else toast(res.length===1?"Change applied. You can undo it from the Journal.":`${res.length} changes applied. You can undo them from the Journal.`);
+  else if(!unsaved.length) toast(res.length===1?"Change applied. You can undo it from the Journal.":`${res.length} changes applied. You can undo them from the Journal.`);
   if(auditData) auditData.running=true;
   setTimeout(loadAudit,1200);
 }
@@ -1200,30 +1203,30 @@ function renderSettings(){
   $("s-auto").classList.toggle("on",!!s.autostart); $("s-auto").setAttribute("aria-pressed",!!s.autostart);
   $("s-info").textContent = (s.tray?"The notification area icon is on. ":"The monitor is currently running without an icon: to get one, use “Start Monitor.bat” or automatic startup. ")+(s.autostart?"Startup command: "+s.command:"");
 }
-$("s-auto").onclick=async()=>{ const r=await post("/api/settings/autostart",{enable:!setData.autostart}); setData.autostart=r.autostart; renderSettings(); toast(r.autostart?"The monitor will start when you sign in to Windows.":"Automatic startup turned off."); };
+$("s-auto").onclick=async()=>{ const r=await post("/api/settings/autostart",{enable:!setData.autostart}); setData.autostart=r.autostart; renderSettings(); toast(r.msg?r.msg:r.autostart?"The monitor will start when you sign in to Windows.":"Automatic startup turned off."); };
 
 // ---------- journal
 const KIND={action:"Change",cleanup:"Cleanup",gamemode:"Game mode",bench:"Benchmark",settings:"Setting",note:"Note"};
 async function loadJournal(){
   let d; try{ d=await (await fetch("/api/journal")).json(); }catch(e){ return; }
-  const es=d.entries||[];
-  $("j-list").innerHTML = es.length ? es.map(e=>`<div class="jrow ${e.undone?"undone":""}">
+  const es=d.entries||[], warn=(d.error?[d.error]:d.problems||[]).map(p=>`<div class="alert" style="margin:6px 0">${esc(p)}</div>`).join("");
+  $("j-list").innerHTML = warn + (d.error ? "" : es.length ? es.map(e=>`<div class="jrow ${e.undone?"undone":""}">
     <div class="sub">${fmtDate(e.ts)}<br><span class="st ${e.kind==="note"?"info":e.ok?"ok":"bad"}">${esc(KIND[e.kind]||e.kind)}</span></div>
     <div><div class="t">${esc(e.title)}</div>${e.detail&&e.detail!==e.message?`<div class="why">${esc(e.detail)}</div>`:""}
       ${!e.ok?`<div class="why" style="color:var(--bad)">Failed: ${esc(e.message)}</div>`:e.message&&e.message!==e.detail?`<div class="why">${esc(e.message)}</div>`:""}
       ${e.undone?`<div class="why">Undone on ${fmtDate(e.undone)}</div>`:""}</div>
     <div class="acts">${e.undo&&!e.undone?`<button class="btn" data-u="${e.id}">↶ Undo</button>`:""}${e.kind==="note"?`<button class="linkbtn" data-d="${e.id}">Delete</button>`:""}</div></div>`).join("")
-    : `<div class="sub">The journal is empty: changes made from the Optimization, Cleanup and Tools tabs will appear here.</div>`;
+    : `<div class="sub">The journal is empty: changes made from the Optimization, Cleanup and Tools tabs will appear here.</div>`);
   $("j-list").querySelectorAll("[data-u]").forEach(b=>b.onclick=async()=>{
     const e=es.find(x=>x.id===b.dataset.u);
     if(!await modal("Undo the change?", `<p>${esc(e.title)}</p><p class="sub">The previous value will be restored. Administrator permission may be required.</p>`, "Undo the change", "Leave as is")) return;
     toast("Restoring…");
     const r=await post("/api/journal/undo?id="+encodeURIComponent(e.id));
-    toast(r.ok?"Change undone.":(r.msg||"Undo failed.")); loadJournal();
+    toast(r.msg||(r.ok?"Change undone.":"Undo failed.")); loadJournal();
   });
-  $("j-list").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{ await post("/api/journal/delete?id="+encodeURIComponent(b.dataset.d)); loadJournal(); });
+  $("j-list").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{ const r=await post("/api/journal/delete?id="+encodeURIComponent(b.dataset.d)); if(r.msg) toast(r.msg); loadJournal(); });
 }
-$("j-add").onclick=async()=>{ const t=$("j-note").value.trim(); if(!t) return; await post("/api/journal/note",{text:t}); $("j-note").value=""; toast("Note added."); loadJournal(); };
+$("j-add").onclick=async()=>{ const t=$("j-note").value.trim(); if(!t) return; const r=await post("/api/journal/note",{text:t}); if(r.ok) $("j-note").value=""; toast(r.ok?"Note added.":(r.msg||"Note not saved.")); loadJournal(); };
 $("j-note").addEventListener("keydown",e=>{ if(e.key==="Enter") $("j-add").click(); });
 
 setTimeout(()=>fetch("/api/audit").then(r=>r.json()).then(d=>{ auditData=d; renderAudit(); if(d.running) setTimeout(()=>{ if(view!=="audit") fetch("/api/audit").then(r=>r.json()).then(x=>{ auditData=x; renderAudit(); }); },25000); }).catch(()=>{}), 20000);

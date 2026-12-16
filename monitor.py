@@ -511,8 +511,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, data, ctype)
         elif url.path == "/api/health/history":
             days = max(7, min(180, int(parse_qs(url.query).get("days", ["90"])[0])))
-            h = health.sentinel.history(days)
-            h["markers"] = [{"ts": e["ts"], "title": e["title"], "kind": e["kind"]} for e in journal.entries()
+            try:
+                h = health.sentinel.history(days)
+            except Exception as e:
+                return self._send(200, json.dumps({"error": str(e) or type(e).__name__}))
+            try:
+                entries = journal.entries()
+            except journal.JournalError:
+                entries = []
+            h["markers"] = [{"ts": e["ts"], "title": e["title"], "kind": e["kind"]} for e in entries
                             if e["kind"] in ("action", "note", "settings") and e.get("ok", True) and e["ts"] >= time.time() - days * 86400]
             self._send(200, json.dumps(h))
         elif url.path == "/api/audit":
@@ -530,7 +537,10 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/bigfiles":
             self._send(200, json.dumps(bigfiles.scanner.state()))
         elif url.path == "/api/journal":
-            self._send(200, json.dumps({"entries": journal.entries()}))
+            try:
+                self._send(200, json.dumps({"entries": journal.entries(), "problems": journal.problems()}))
+            except journal.JournalError as e:
+                self._send(200, json.dumps({"entries": [], "error": str(e)}))
         elif url.path == "/api/gamemode":
             with _snap_lock:
                 procs = list(_snapshot.get("processes", []))
@@ -577,9 +587,13 @@ class Handler(BaseHTTPRequestHandler):
             text = str(self._body().get("text", "")).strip()[:500]
             if not text:
                 return self._send(400, json.dumps({"ok": False, "msg": "Empty note."}))
-            return self._send(200, json.dumps({"ok": True, "entry": journal.add("note", text)}))
+            entry = journal.add("note", text)
+            return self._send(200, json.dumps({"ok": bool(entry), "entry": entry, "msg": "" if entry else "Note not saved: the Journal cannot be read or written."}))
         if url.path == "/api/journal/delete":
-            return self._send(200, json.dumps({"ok": journal.delete(q.get("id", [""])[0])}))
+            try:
+                return self._send(200, json.dumps({"ok": journal.delete(q.get("id", [""])[0])}))
+            except journal.JournalError as e:
+                return self._send(200, json.dumps({"ok": False, "msg": str(e)}))
         if url.path == "/api/open":
             return self._send(200, json.dumps({"ok": actions.open_target(str(self._body().get("uri", "")))}))
         if url.path == "/api/cleanup/scan":
@@ -613,10 +627,16 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/bench/run":
             return self._send(200, json.dumps(bench.bench.start(str(self._body().get("label", ""))[:80])))
         if url.path == "/api/bench/delete":
-            bench.bench.delete(q.get("id", [""])[0])
+            try:
+                bench.bench.delete(q.get("id", [""])[0])
+            except journal.JournalError as e:
+                return self._send(200, json.dumps({"ok": False, "msg": str(e)}))
             return self._send(200, json.dumps({"ok": True}))
         if url.path == "/api/settings/autostart":
-            return self._send(200, json.dumps({"ok": True, "autostart": tray.set_autostart(bool(self._body().get("enable")))}))
+            try:
+                return self._send(200, json.dumps({"ok": True, "autostart": tray.set_autostart(bool(self._body().get("enable")))}))
+            except journal.JournalError as e:
+                return self._send(200, json.dumps({"ok": False, "autostart": tray.autostart_enabled(), "msg": f"Nothing was changed. {e}"}))
         if url.path == "/api/kill":
             pid = int(parse_qs(url.query).get("pid", ["0"])[0])
             if pid in (0, 4, os.getpid()):

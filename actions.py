@@ -4,6 +4,7 @@ records everything in the journal and knows how to go back (Undo from the Journa
 Actions that touch HKLM, services, network adapters or the firewall require administrator rights:
 several actions together go through a single UAC prompt.
 """
+import json
 import os
 
 import journal
@@ -246,6 +247,11 @@ def _run_ps_batch(batch):
 def run(items, record=True):
     """items: [{"id": ..., "params": {...}}]. Returns a list of outcomes {id, ok, msg, journal}."""
     known = [it for it in items if it.get("id") in PS or it.get("id") in PY]
+    if record:
+        try:
+            journal.check()
+        except journal.JournalError as e:  # without the journal the change could not be undone
+            return [{"id": it.get("id"), "ok": False, "msg": f"Nothing was changed. {e}", "journal": None} for it in items]
     out = []
     ps_batch = [(it["id"], it.get("params") or {}) for it in known if it["id"] in PS]
     try:
@@ -267,6 +273,10 @@ def run(items, record=True):
         if record:
             entry = journal.add("action", describe(aid, params), res.get("msg") or "", before=res.get("before"), after=res.get("after"),
                                 undo=_undo_spec(aid, params, res), ok=bool(res.get("ok")), message=res.get("msg") or "")
+            if entry is None and res.get("ok"):
+                res["msg"] = f"{describe(aid, params)}: applied, but not saved in the Journal, so it cannot be undone from there."
+                if res.get("before") is not None:
+                    res["msg"] += f" Previous value: {json.dumps(res['before'], ensure_ascii=False)}"
         out.append({"id": aid, "ok": bool(res.get("ok")), "msg": res.get("msg") or "", "journal": entry["id"] if entry else None})
     for it in items:
         if it not in known:
@@ -275,11 +285,17 @@ def run(items, record=True):
 
 
 def undo(entry_id):
-    e = journal.get(entry_id)
+    try:
+        e = journal.get(entry_id)
+    except journal.JournalError as err:
+        return {"ok": False, "msg": str(err)}
     if not e or not e.get("undo") or e.get("undone"):
         return {"ok": False, "msg": "This entry cannot be undone (or has already been undone)."}
     spec = e["undo"]
     res = run([{"id": spec["action"], "params": spec["params"]}], record=False)[0]
     if res["ok"]:
-        journal.mark_undone(entry_id, res.get("msg", ""))
+        try:
+            journal.mark_undone(entry_id, res.get("msg", ""))
+        except journal.JournalError as err:
+            res["msg"] = f"Change undone, but the Journal still shows it as active. {err}"
     return res

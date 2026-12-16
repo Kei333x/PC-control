@@ -38,26 +38,36 @@ WATCH = {
 # Get-WinEvent instead of wevtutil: with redirected output, wevtutil mangles accented characters in messages.
 _PS_EVENTS = r"""
 $prov = @(__PROV__)
-$ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = $prov; StartTime = (Get-Date).AddDays(-__DAYS__) } -MaxEvents __MAX__ -ErrorAction SilentlyContinue)
-@($ev | ForEach-Object {
+$ev = @(); $err = ''; $failures = @()
+try { $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = $prov; StartTime = (Get-Date).AddDays(-__DAYS__) } -MaxEvents __MAX__ -ErrorAction SilentlyContinue -ErrorVariable failures) } catch { $err = "$_" }
+# Normal outcomes: no events, or graphics drivers not installed on this PC
+$bad = @($failures | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] -and $_.FullyQualifiedErrorId -notmatch '^(NoMatchingEventsFound|NoMatchingProvidersFound|LogsAndProvidersDontOverlap),' })
+if (-not $err -and $bad.Count) { $err = "$($bad[0])" }
+# Without read permission a filtered query also answers "no events": a plain read tells the two cases apart
+if (-not $err -and -not $ev.Count) {
+  try { $null = Get-WinEvent -LogName System -MaxEvents 1 -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notmatch '^NoMatchingEventsFound,') { $err = "$_" } }
+}
+$list = @($ev | ForEach-Object {
   $bc = ''
   if ($_.Id -eq 41) { try { $x = [xml]$_.ToXml(); $bc = ($x.Event.EventData.Data | Where-Object Name -eq 'BugcheckCode').'#text' } catch {} }
   [pscustomobject]@{ p = $_.ProviderName; i = $_.Id; l = [int]$_.Level; t = [DateTimeOffset]::new($_.TimeCreated).ToUnixTimeSeconds(); m = (($_.Message -replace '\s+', ' ') + '').Trim(); bc = "$bc" }
-}) | ConvertTo-Json -Compress -Depth 2
+})
+[pscustomobject]@{ error = $err; events = $list } | ConvertTo-Json -Compress -Depth 3
 """
 
 
 def _query_events(days=7, max_events=2000):
+    """Events of the watched providers. Raises if the log cannot be read: an empty list means there are none."""
     from context import _powershell  # same encoding and PSModulePath handling used for digital signatures
     providers = sorted({p for w in WATCH.values() for p in w["providers"]})
     script = _PS_EVENTS.replace("__PROV__", ", ".join(f"'{p}'" for p in providers)).replace("__DAYS__", str(int(days))).replace("__MAX__", str(int(max_events)))
     res = _powershell(script, timeout=180)
-    if res is None:
-        return []
-    if isinstance(res, dict):
-        res = [res]
+    if not isinstance(res, dict):
+        raise RuntimeError("no answer from PowerShell")
+    if res["error"]:
+        raise RuntimeError(res["error"])
     return [{"provider": e["p"], "id": e["i"], "level": e["l"], "ts": e["t"], "msg": (e.get("m") or "")[:400],
-             "data": {"BugcheckCode": e.get("bc") or ""}} for e in res]
+             "data": {"BugcheckCode": e.get("bc") or ""}} for e in res["events"]]
 
 
 def _category(ev):
@@ -86,9 +96,10 @@ class Sentinel:
         boot = psutil.boot_time()
         try:
             events = _query_events()
-            err = ""
-        except Exception as e:  # event log unreadable: the dashboard shows the error without freezing
-            events, err = [], str(e)
+        except Exception as e:  # event log unreadable: the last good counts stay, marked as not up to date
+            with self.lock:
+                self.state = {**self.state, "ok": False, "error": str(e) or type(e).__name__}
+            return
         cats = {k: {"label": w["label"], "boot": 0, "week": 0, "last": 0} for k, w in WATCH.items()}
         recent = []
         for ev in events:
@@ -103,7 +114,7 @@ class Sentinel:
                 recent.append({"cat": c, "label": WATCH[c]["label"], "ts": ev["ts"], "provider": ev["provider"],
                                "id": ev["id"], "msg": ev["msg"], "since_boot": ev["ts"] >= boot})
         with self.lock:
-            self.state = {"ok": not err, "updated": time.time(), "boot": boot, "cats": cats, "recent": recent, "error": err}
+            self.state = {"ok": True, "updated": time.time(), "boot": boot, "cats": cats, "recent": recent, "error": ""}
         # notifications: critical events that appeared since the previous read (not on the first read)
         keys = {(r["ts"], r["provider"], r["id"]) for r in recent if r["since_boot"]}
         if self._seen is not None:
@@ -146,7 +157,7 @@ class Sentinel:
     def summary(self):
         with self.lock:
             s = self.state
-            return {"ok": s["ok"], "updated": s["updated"], "since_boot": sum(c["boot"] for c in s["cats"].values()),
+            return {"ok": s["ok"], "error": s["error"], "updated": s["updated"], "since_boot": sum(c["boot"] for c in s["cats"].values()),
                     "week": sum(c["week"] for c in s["cats"].values()),
                     "cats": {k: c["boot"] for k, c in s["cats"].items()}}
 

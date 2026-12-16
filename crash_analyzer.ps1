@@ -122,8 +122,17 @@ Write-Host ((L '  Mode: {0} - last {1} days - report folder: {2}' '  Modalità: 
 
 try {
 # ---------------------------------------------------------------- helpers
+$EventReadErrors = @{}  # log name -> error: an unreadable log must not look like a log without events
 function Get-Events([hashtable]$f, [int]$max = 5000) {
-  try { @(Get-WinEvent -FilterHashtable $f -MaxEvents $max -ErrorAction Stop) } catch { @() }
+  try { return @(Get-WinEvent -FilterHashtable $f -MaxEvents $max -ErrorAction Stop) } catch { $failure = $_ }
+  if ($failure.FullyQualifiedErrorId -match '^(NoMatchingProvidersFound|LogsAndProvidersDontOverlap),') { return @() }
+  if ($failure.FullyQualifiedErrorId -match '^NoMatchingEventsFound,') {
+    # Without read permission a filtered query also answers "no events": a plain read tells the two cases apart
+    try { $null = Get-WinEvent -LogName $f.LogName -MaxEvents 1 -ErrorAction Stop; return @() } catch { $failure = $_ }
+    if ($failure.FullyQualifiedErrorId -match '^NoMatchingEventsFound,') { return @() }
+  }
+  $EventReadErrors[$f.LogName] = "$failure"
+  @()
 }
 function EvData($e) {
   $h = @{}
@@ -430,6 +439,10 @@ $sysLife = Get-Events @{ LogName = 'System'; Id = 41, 42, 1074, 6005, 6006, 6008
 $appWer  = Get-Events @{ LogName = 'Application'; ProviderName = 'Windows Error Reporting'; Id = 1001; StartTime = $since } 3000
 $appErr  = Get-Events @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $since } 3000
 Info ((L 'Events read: system(errors/warnings)={0}, startup/shutdown={1}, WER={2}, app crashes={3}' 'Eventi letti: sistema (errori/avvisi)={0}, avvio/arresto={1}, WER={2}, crash delle app={3}') -f $sysErr.Count, $sysLife.Count, $appWer.Count, $appErr.Count)
+foreach ($log in @($EventReadErrors.Keys)) {
+  Warn ((L 'Event log "{0}" not read: {1}' 'Registro eventi "{0}" non letto: {1}') -f $log, $EventReadErrors[$log])
+  Add-Finding 'HIGH' ((L 'The "{0}" event log could not be read' 'Il registro eventi "{0}" non è stato letto') -f $log) ((L 'Error: {0}. The events of this log are missing or incomplete: a count of zero does not mean there were no problems.' 'Errore: {0}. Gli eventi di questo registro mancano o sono incompleti: un conteggio a zero non significa che non ci siano stati problemi.') -f $EventReadErrors[$log]) (L 'Run the analysis again as administrator and check that the "Windows Event Log" service is running.' 'Ripeti l''analisi come amministratore e controlla che il servizio "Registro eventi di Windows" sia in esecuzione.')
+}
 
 $kp41 = @($sysLife | Where-Object { $_.Id -eq 41 -and $_.ProviderName -eq 'Microsoft-Windows-Kernel-Power' })
 $ev6008 = @($sysLife | Where-Object { $_.Id -eq 6008 })
@@ -946,7 +959,7 @@ public static class CrashTests {
 
 # ---------------------------------------------------------------- 9. verdict
 Step (L 'Generating the report' 'Creazione del report')
-if (-not $Kp41Rows.Count -and -not $BsodRows.Count) {
+if (-not $Kp41Rows.Count -and -not $BsodRows.Count -and -not $EventReadErrors['System']) {
   Add-Finding 'INFO' ((L 'No unexpected shutdowns logged in the last {0} days' 'Nessuno spegnimento imprevisto registrato negli ultimi {0} giorni') -f $Days) (L 'Windows did not record any crash or sudden shutdown in this period.' 'Windows non ha registrato crash o spegnimenti improvvisi in questo periodo.') (L 'If the problem exists, it may be sleep/hibernation, a monitor turning off (PC still on) or older events: run again with a longer period.' 'Se il problema esiste, può trattarsi di sospensione/ibernazione, di un monitor che si spegne (col PC acceso) o di eventi più vecchi: ripeti con un periodo più lungo.') '' 'PC turns off but no Kernel-Power 41 event'
 }
 $sevOrder = @{ HIGH = 0; MEDIUM = 1; INFO = 2 }
@@ -958,6 +971,7 @@ $Main = if ($nHard -gt $nBsod -and $nHard -ge 1) { L 'The PC turns off instantly
   elseif ($pcieWhea.Count -and $CatCount.gpu) { L 'PCIe errors together with graphics driver problems: the graphics card link (seating, power cable, riser, slot, PCIe generation) is the main suspect.' 'Errori PCIe insieme a problemi del driver video: il collegamento della scheda video (inserimento, cavo di alimentazione, riser, slot, generazione PCIe) è il sospettato principale.' }
   elseif ($BsodRows.Count) { (L 'A single blue screen, category: {0}. One isolated BSOD is not necessarily a recurring problem.' 'Una sola schermata blu, categoria: {0}. Una BSOD isolata non indica per forza un problema ricorrente.') -f $CatName[$BsodRows[0].Category] }
   elseif ($nBtn) { L 'PC freezes resolved by holding the power button: likely graphics driver, unstable RAM or overheating.' 'Blocchi del PC risolti tenendo premuto il tasto di accensione: probabili driver video, RAM instabile o surriscaldamento.' }
+  elseif ($EventReadErrors['System']) { L 'The System event log could not be read: this report cannot tell whether there were crashes or shutdowns.' 'Il registro eventi Sistema non è stato letto: questo report non può dire se ci sono stati crash o spegnimenti.' }
   elseif ($CatCount.gpu) { L 'No crashes, but graphics driver problems: see the graphics findings.' 'Nessun crash, ma problemi del driver video: vedi i risultati sulla grafica.' }
   else { L 'No obvious cause in the logs: see the findings below.' 'Nessuna causa evidente nei registri: vedi i risultati qui sotto.' }
 

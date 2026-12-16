@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - MIT license (`LICENSE`); the files created by `build_standalone.py` contain its text and `dist\README.txt` warns that the report contains PC data. A table of dependency licenses in the README.
 - `dist\CrashAnalyzer-Quick-EN.bat`, created by `build_standalone.py` together with `CrashAnalyzer.bat`: a portable version that starts without a menu, runs the quick analysis and writes the report in English.
 - README: a "For developers" section; `porte_log.ps1` in the project structure; the `--tray` option among the terminal commands.
+- Automated tests for the Journal and for reading the event log: pytest in `tests\`, Pester in `tests\ps\`.
 
 ### Changed
 - The whole project is now in English: interface, messages, documentation and code comments. The launchers are renamed to `Start Monitor.bat` and `Start as administrator.bat` (formerly `Avvia Monitor.bat` and `Avvia come amministratore.bat`). Crash Analyzer reports stay available in Italian and English; entries already in the Journal keep the language they were written in.
@@ -17,6 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - ROADMAP: the next version is 2.2 (2.1 is already out); added the technical improvements that emerged from the review.
 
 ### Fixed
+- Journal: if `data\journal.json` cannot be read it is no longer treated as empty and overwritten, which erased every entry and its undo. A file locked for a moment is read again, a damaged one is set aside as `journal.corrupt-<date>.json` and reported in the Journal tab, and while the Journal cannot be read or written the Optimization tab and automatic startup change nothing. Entries are now flushed to disk before the old file is replaced.
+- Sentinel: if the Windows event log cannot be read, the dashboard and the notification-area icon say so instead of showing "no critical errors". The last valid counts are kept and old events are not notified again.
+- Crash Analyzer: an event log that cannot be read is now reported as a high-severity finding, instead of "No unexpected shutdowns logged".
 - Crash Analyzer: the online search link for scheduled shutdowns and restarts (event 1074) no longer contains the computer name, which ended up in the Google search.
 - Cleanup: the size of items no longer follows junctions and symbolic links. The "Unused pnpm packages" showed tens of GB because the pnpm store contains links to project folders, which were counted in full.
 - Cleanup: the "uv cache" considers the folder given by `UV_CACHE_DIR` in addition to the default one in `AppData\Local\uv\cache`, which stays orphaned when the cache is moved; before, one folder was measured and another one was emptied.
