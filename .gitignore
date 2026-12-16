@@ -18,7 +18,6 @@ minidump/
 windbg-analysis-*.txt
 battery-report.html
 systeminfo.txt
-porte_*.csv
 
 # Secrets and development environment
 .env

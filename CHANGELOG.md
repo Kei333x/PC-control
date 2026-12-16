@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 - MIT license (`LICENSE`); the files created by `build_standalone.py` contain its text and `dist\README.txt` warns that the report contains PC data. A table of dependency licenses in the README.
 - `dist\CrashAnalyzer-Quick-EN.bat`, created by `build_standalone.py` together with `CrashAnalyzer.bat`: a portable version that starts without a menu, runs the quick analysis and writes the report in English.
-- README: a "For developers" section; `porte_log.ps1` in the project structure; the `--tray` option among the terminal commands.
+- README: the `--tray` option among the terminal commands.
 - Automated tests for the Journal, the event log, the local server, the actions and the deletions: pytest in `tests\`, Pester in `tests\ps\`.
 
 ### Security

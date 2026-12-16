@@ -7,7 +7,6 @@ runs the script from memory, without extracting it to a file. The target PC does
 Usage:  python build_standalone.py
 """
 import os
-import shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIST = os.path.join(HERE, "dist")

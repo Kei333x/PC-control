@@ -282,7 +282,6 @@ Requests to `/api/…` need the `X-Session-Key` header with the key found in the
 | `build_standalone.py` | Creates `dist\CrashAnalyzer.bat`, the single-file version to use on other PCs |
 | `network.py` | Live network speed, stability test (ICMP ping) and DNS server comparison; also runnable on its own |
 | `index.html` | Web interface (HTML, CSS and JavaScript, no external libraries) |
-| `porte_log.ps1` | Standalone, read-only script: logs the dynamic ports used by each process to `data\porte_*.csv` until you press `Ctrl+C` |
 | `tests\` | Automated tests: pytest for Python, Pester in `tests\ps\` for PowerShell |
 
 ## Known limitations
