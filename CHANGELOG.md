@@ -9,9 +9,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - MIT license (`LICENSE`); the files created by `build_standalone.py` contain its text and `dist\README.txt` warns that the report contains PC data. A table of dependency licenses in the README.
 - `dist\CrashAnalyzer-Quick-EN.bat`, created by `build_standalone.py` together with `CrashAnalyzer.bat`: a portable version that starts without a menu, runs the quick analysis and writes the report in English.
 - README: a "For developers" section; `porte_log.ps1` in the project structure; the `--tray` option among the terminal commands.
-- Automated tests for the Journal and for reading the event log: pytest in `tests\`, Pester in `tests\ps\`.
+- Automated tests for the Journal, the event log, the local server, the actions and the deletions: pytest in `tests\`, Pester in `tests\ps\`.
+
+### Security
+- Session key: every API request must carry a key created at each start and written only in the dashboard page. Icons and report files use a separate, weaker key. When the monitor runs as administrator, the page gets the key only through a single-use address opened by the monitor or by its icon, so that other programs cannot obtain administrator rights through it.
+- `Host` and `Origin` are now checked on every request, reads included: a website could read processes and the Journal through DNS rebinding.
+- The page can no longer be embedded in other sites and has a Content Security Policy; `REPORT.html` is opened isolated from the dashboard.
+- Optimization: the page only says which proposal to apply, settings and values are decided by the server. Apply and undo accept only a closed list of registry values, services and options, even if the Journal file was modified.
+- Ending a process: the server checks that the PID still belongs to the same process and refuses the ones critical for Windows.
+- Scripts run with administrator rights are verified before they start (SHA-256 fingerprint in the command line) and their output never overwrites an existing file. The compaction of the Docker disk no longer uses a script file with a fixed name.
+- Deletions with administrator rights never go through junctions and symbolic links.
+- With the monitor running as administrator, the browser and the apps reopened by game mode start without those rights, and the cleanups that use npm, pip, uv, Yarn, pnpm, .NET and Docker are not available.
+- Game mode accepts only program names without wildcards and reopens only the programs it closed. The "Open" button opens only Windows pages. Windows tools are started with their full path.
+- Only one monitor can listen on the port; malformed or oversized requests are refused.
 
 ### Changed
+- API: `POST /api/actions/run` takes `{"uids":[…]}` and `POST /api/kill` takes `{"pid":…,"name":…,"started":…}`.
 - The whole project is now in English: interface, messages, documentation and code comments. The launchers are renamed to `Start Monitor.bat` and `Start as administrator.bat` (formerly `Avvia Monitor.bat` and `Avvia come amministratore.bat`). Crash Analyzer reports stay available in Italian and English; entries already in the Journal keep the language they were written in.
 - README reorganized for visitors from the public repository: summary, quick start, contents, a new "Privacy and security" section (what goes out to the internet, data contained in Crash Analyzer reports, known limits of the local server), "Contributing" and "License" sections.
 - Crash Analyzer: the default report language is now English (it used to follow the Windows language), from the command line and `CrashAnalyzer.bat` as well as in the dashboard and the `/api/health/run` API. Italian is still available with `-Lang it`, the `L` key or the "Report language" menu.

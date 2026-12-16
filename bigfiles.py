@@ -25,6 +25,7 @@ import psutil
 import cleanup
 import journal
 import runner
+from winsafe import EXPLORER
 
 GB = 2 ** 30
 DEFAULT_MIN = GB          # default threshold
@@ -440,7 +441,7 @@ class BigFiles:
             item = self.known.get(str(path).lower())
         if not item or not os.path.lexists(item["path"]):
             return False
-        subprocess.Popen(f'explorer.exe /select,"{item["path"]}"', creationflags=cleanup.CREATE_NO_WINDOW)
+        subprocess.Popen(f'"{EXPLORER}" /select,"{item["path"]}"', creationflags=cleanup.CREATE_NO_WINDOW)
         return True
 
     def _delete_local(self, o, permanent):
@@ -515,21 +516,22 @@ class BigFiles:
 
 # Deletion with administrator rights: protected folders (Windows.old and similar) first change owner to
 # the administrators (takeown accepts the answer letter in the Windows language: Y or S).
-_ADMIN_DELETE_PS = r"""
+_ADMIN_DELETE_PS = cleanup.PS_REMOVE_TREE + r"""
 function Take($p) {
-  & takeown.exe /F $p /R /A /D Y 2>&1 | Out-Null
-  if ($LASTEXITCODE -ne 0) { & takeown.exe /F $p /R /A /D S 2>&1 | Out-Null }
-  & icacls.exe $p /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /Q 2>&1 | Out-Null
+  $ErrorActionPreference = 'Continue'  # warnings on single files must not stop the rest
+  & takeown.exe /F $p /R /SKIPSL /A /D Y 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { & takeown.exe /F $p /R /SKIPSL /A /D S 2>&1 | Out-Null }
+  & icacls.exe $p /grant '*S-1-5-32-544:(OI)(CI)F' /T /L /C /Q 2>&1 | Out-Null
 }
 $i = 0
 foreach ($p in @($In.paths)) {
   $k = "p$i"; $i++
   try {
     if (-not (Test-Path -LiteralPath $p)) { $Results[$k] = 'ok'; continue }
+    if ((Test-Link $p) -or (Test-LinkAbove $p)) { throw 'not deleted: the path goes through a link' }
     if ((Get-Item -LiteralPath $p -Force).PSIsContainer) {
-      Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
-      if (Test-Path -LiteralPath $p) { Take $p; Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
-      if (Test-Path -LiteralPath $p) { cmd.exe /c rd /s /q "$p" 2>&1 | Out-Null }
+      Remove-Tree $p  # also removes the links inside, so that taking ownership cannot follow them
+      if (Test-Path -LiteralPath $p) { Take $p; Remove-Tree $p }
     } else { Remove-Item -LiteralPath $p -Force -ErrorAction Stop }
     $Results[$k] = if (Test-Path -LiteralPath $p) { 'some files could not be deleted (in use or protected)' } else { 'ok' }
   } catch { $Results[$k] = "$_" }

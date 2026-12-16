@@ -29,9 +29,8 @@ Planned ideas and improvements, in rough order of priority. No date is guarantee
 
 From the code review:
 
-- [ ] **Local server security**: address check on read requests too, session secret, framing protection, PC check-up actions chosen by the server and not by the browser.
+- [ ] Crash Analyzer reports created with administrator rights in a folder protected from other programs.
 - [ ] **Guaranteed reversibility**: undo available even when a change stops halfway, game mode that remembers the closed apps even after an interruption.
-- [ ] **Single instance** of the monitor: today a second start can launch a second server.
 - [ ] **More cautious deletions** in "Left unused": only real temporary folders, re-check of the file before deleting.
 - [ ] Crash Analyzer: PCIe, WHEA and WinDbg sections always visible in the dashboard even with a single graphics card.
 - [ ] **Keyboard use** and accessibility of the dashboard: process table, tabs, confirmation dialogs, status announcements, contrast.

@@ -5,13 +5,16 @@ Runs locally only (127.0.0.1): no data leaves the PC.
 Dependencies: see requirements.txt. Documentation: README.md, CHANGELOG.md, ROADMAP.md.
 """
 import ctypes
+import hashlib
+import hmac
 import json
 import os
+import secrets
+import socket
 import struct
 import sys
 import threading
 import time
-import webbrowser
 from ctypes import wintypes
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +36,7 @@ import network
 import tray
 from gpu import GpuMonitor, ENGINE_NAMES
 from knowledge import KNOWN, CATEGORY_BY_PATH, MUST_BE_SYSTEM32
+from winsafe import is_admin, open_as_user
 
 __version__ = "2.1.0"
 HOST, PORT = "127.0.0.1", 8765
@@ -428,10 +432,17 @@ def details(pid):
     return d
 
 
-def kill(pid):
+def kill(pid, name, started):
+    """Ends the process only if it is still the one shown on the page: Windows reuses the PIDs of ended processes."""
+    if pid in (0, 4, os.getpid()):
+        return {"ok": False, "message": "This process cannot be ended."}
     try:
         p = psutil.Process(pid)
-        name = p.name()
+        if p.name() != name or abs(p.create_time() - started) > 0.01:
+            return {"ok": False, "message": "This PID now belongs to another process: nothing was ended."}
+        known = classify(name, "")[0]
+        if known and known[2] == "no":
+            return {"ok": False, "message": f"{name} is critical for Windows: the monitor does not end it."}
         p.terminate()
         p.wait(3)
         return {"ok": True, "message": f"{name} (PID {pid}) ended."}
@@ -450,27 +461,139 @@ def kill(pid):
 _net_lock = threading.Lock()  # only one network test at a time
 
 
+# Session key, new at every start: the page receives it and sends it back with every request, so other sites and programs
+# that do not read the page cannot use the API. READ_KEY is a weaker key for what the browser loads by address (icons and
+# report files): it ends up in the history and opens nothing else.
+TOKEN = secrets.token_urlsafe(32)
+READ_KEY = hmac.new(TOKEN.encode(), b"read", hashlib.sha256).hexdigest()
+MAX_BODY = 1_000_000
+_open_keys = {}  # single-use key -> expiry
+_open_keys_lock = threading.Lock()
+
+
+def dashboard_url():
+    """Address that opens the dashboard. When the server is elevated the page does not hand the session key to anyone who asks:
+    otherwise any program could obtain administrator rights through it. It takes a single-use address, created here."""
+    if not is_admin():
+        return f"http://{HOST}:{PORT}"
+    key = secrets.token_urlsafe(32)
+    with _open_keys_lock:
+        _open_keys[key] = time.time() + 60
+    return f"http://{HOST}:{PORT}/open/{key}"
+
+
+def open_dashboard():
+    open_as_user(dashboard_url())
+
+
+def _use_open_key(key):
+    with _open_keys_lock:
+        return _open_keys.pop(key, 0) > time.time()
+
+
+class _BadRequest(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False  # on Windows it would let a second program listen on the same port
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30  # seconds without data before an idle connection is closed
+
     def log_message(self, *a):
         pass
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        super().end_headers()
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8", csp="default-src 'none'; frame-ancestors 'none'"):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(data)
 
+    def _page(self, with_key):
+        with open(os.path.join(HERE, "index.html"), encoding="utf-8") as f:
+            page = f.read()
+        nonce = secrets.token_urlsafe(16)
+        page = page.replace("<script>", f'<script nonce="{nonce}">', 1)
+        if with_key:
+            page = page.replace('<meta name="session-key" content="">', f'<meta name="session-key" content="{TOKEN} {READ_KEY}">', 1)
+        self._send(200, page, "text/html; charset=utf-8",
+                   f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+                   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+    def _allowed(self, url):
+        """Host (against DNS rebinding), Origin (other sites) and session key."""
+        hosts = (f"{HOST}:{PORT}", f"localhost:{PORT}")
+        if self.headers.get("Host", "").lower() not in hosts:
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None and origin.lower() not in [f"http://{h}" for h in hosts]:
+            return False
+        if self.command == "GET" and not url.path.startswith("/api/"):
+            return True  # the page itself; the key is added only when it is due
+        if self.command == "GET" and url.path in ("/api/icon", "/api/health/file"):
+            given, expected = parse_qs(url.query).get("k", [""])[0], READ_KEY
+        else:
+            given, expected = self.headers.get("X-Session-Key", ""), TOKEN
+        return hmac.compare_digest(given.encode("utf-8", "replace"), expected.encode())
+
+    def _handle(self, method):
+        try:
+            url = urlparse(self.path)
+            if not self._allowed(url):
+                return self._send(403, json.dumps({"ok": False, "message": "Request not allowed."}))
+            method(url)
+        except _BadRequest as e:
+            self._send(e.code, json.dumps({"ok": False, "message": str(e), "msg": str(e)}))
+        except (ConnectionError, TimeoutError):
+            pass  # the browser closed the page
+        except Exception as e:
+            print("Request error:", self.path.split("?")[0], repr(e), file=sys.stderr)
+            try:
+                self._send(500, json.dumps({"ok": False, "message": "Internal error.", "msg": "Internal error."}))
+            except OSError:
+                pass
+
     def do_GET(self):
-        url = urlparse(self.path)
+        self._handle(self._get)
+
+    def do_POST(self):
+        self._handle(self._post)
+
+    def _number(self, url, name, default):
+        try:
+            return int(parse_qs(url.query).get(name, [default])[0])
+        except ValueError:
+            raise _BadRequest(400, "Invalid parameters.")
+
+    def _get(self, url):
         if url.path in ("/", "/index.html"):
-            with open(os.path.join(HERE, "index.html"), "rb") as f:
-                self._send(200, f.read(), "text/html; charset=utf-8")
+            self._page(with_key=not is_admin())
+        elif url.path.startswith("/open/"):
+            self._page(with_key=_use_open_key(url.path[len("/open/"):]))
         elif url.path == "/api/processes":
             with _snap_lock:
-                self._send(200, json.dumps(_snapshot))
+                snapshot = json.dumps(_snapshot)
+            self._send(200, snapshot)
         elif url.path == "/api/icon":
             path = parse_qs(url.query).get("path", [""])[0]
             if path not in _exe_paths:  # only executables of running processes
@@ -491,10 +614,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send(404, b"", "image/png")
         elif url.path == "/api/details":
-            pid = int(parse_qs(url.query).get("pid", ["0"])[0])
-            self._send(200, json.dumps(details(pid)))
+            self._send(200, json.dumps(details(self._number(url, "pid", 0))))
         elif url.path == "/api/network":
-            pings = max(5, min(60, int(parse_qs(url.query).get("pings", ["20"])[0])))
+            pings = max(5, min(60, self._number(url, "pings", 20)))
             with _net_lock:
                 self._send(200, json.dumps(network.run_test(pings)))
         elif url.path == "/api/health":
@@ -508,9 +630,11 @@ class Handler(BaseHTTPRequestHandler):
             data, ctype = health.analyzer.file(q.get("id", [""])[0], q.get("name", [""])[0])
             if data is None:
                 return self._send(404, b"", "text/plain")
-            self._send(200, data, ctype)
+            # The report has its own scripts and text from the event log: isolated, it cannot act on the dashboard
+            self._send(200, data, ctype, "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; "
+                                         "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'")
         elif url.path == "/api/health/history":
-            days = max(7, min(180, int(parse_qs(url.query).get("days", ["90"])[0])))
+            days = max(7, min(180, self._number(url, "days", 90)))
             try:
                 h = health.sentinel.history(days)
             except Exception as e:
@@ -555,27 +679,38 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, "{}")
 
     def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if not n:
+        length = self.headers.get("Content-Length") or "0"
+        if not (length.isascii() and length.isdigit()):
+            raise _BadRequest(400, "Invalid request.")
+        if len(length) > 9 or int(length) > MAX_BODY:
+            raise _BadRequest(413, "Request too large.")
+        if int(length) == 0:
             return {}
         try:
-            return json.loads(self.rfile.read(min(n, 1_000_000)).decode("utf-8"))
-        except ValueError:
-            return {}
+            body = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise _BadRequest(400, "Invalid request.")
+        if not isinstance(body, dict):
+            raise _BadRequest(400, "Invalid request.")
+        return body
 
-    def do_POST(self):
-        url = urlparse(self.path)
-        # Protection: accept only requests coming from the dashboard itself (Origin) and addressed to this server (Host,
-        # against DNS rebinding). Actions change the system: no other site must be able to call them.
-        origin = self.headers.get("Origin", "")
-        if (origin and origin != f"http://{HOST}:{PORT}") or self.headers.get("Host", "") not in (f"{HOST}:{PORT}", f"localhost:{PORT}"):
-            return self._send(403, json.dumps({"ok": False, "message": "Origin not allowed"}))
+    def _list(self, body, key):
+        value = body.get(key, [])
+        if not isinstance(value, list):
+            raise _BadRequest(400, "Invalid parameters.")
+        return value
+
+    def _post(self, url):
         q = parse_qs(url.query)
         if url.path == "/api/audit/refresh":
             audit.auditor.refresh_async()
             return self._send(200, json.dumps({"ok": True}))
         if url.path == "/api/actions/run":
-            items = [i for i in self._body().get("items", []) if isinstance(i, dict) and isinstance(i.get("params", {}), dict)]
+            # The page only says which proposals to apply: settings and values are the ones decided by the server
+            uids = [str(u) for u in self._list(self._body(), "uids")]
+            items = audit.auditor.resolve(uids)
+            if not items or None in items:
+                return self._send(200, json.dumps({"results": [{"id": "", "ok": False, "msg": "Nothing was changed: the check-up has changed in the meantime. Refresh it and try again."}]}))
             res = actions.run(items)
             audit.auditor.refresh_async()
             return self._send(200, json.dumps({"results": res}))
@@ -600,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
             cleanup.cleaner.scan_async()
             return self._send(200, json.dumps({"ok": True}))
         if url.path == "/api/cleanup/run":
-            ids = [str(i) for i in self._body().get("ids", [])]
+            ids = [str(i) for i in self._list(self._body(), "ids")]
             return self._send(200, json.dumps(cleanup.cleaner.clean(ids)))
         if url.path == "/api/cleanup/open":
             return self._send(200, json.dumps({"ok": cleanup.cleaner.open_folder(q.get("id", [""])[0])}))
@@ -616,8 +751,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"ok": bigfiles.scanner.reveal(str(self._body().get("path", "")))}))
         if url.path == "/api/bigfiles/delete":
             b = self._body()
-            paths = [str(p) for p in b.get("paths", []) if isinstance(p, str)]
-            return self._send(200, json.dumps(bigfiles.scanner.delete(paths, permanent=bool(b.get("permanent")))))
+            paths = [str(p) for p in self._list(b, "paths") if isinstance(p, str)]
+            return self._send(200, json.dumps(bigfiles.scanner.delete(paths, permanent=b.get("permanent") is True)))
         if url.path == "/api/gamemode/settings":
             return self._send(200, json.dumps({"ok": True, "settings": gamemode.save_settings(self._body())}))
         if url.path == "/api/gamemode/on":
@@ -638,10 +773,10 @@ class Handler(BaseHTTPRequestHandler):
             except journal.JournalError as e:
                 return self._send(200, json.dumps({"ok": False, "autostart": tray.autostart_enabled(), "msg": f"Nothing was changed. {e}"}))
         if url.path == "/api/kill":
-            pid = int(parse_qs(url.query).get("pid", ["0"])[0])
-            if pid in (0, 4, os.getpid()):
-                return self._send(400, json.dumps({"ok": False, "message": "This process cannot be ended."}))
-            self._send(200, json.dumps(kill(pid)))
+            b = self._body()
+            if type(b.get("pid")) is not int or not isinstance(b.get("name"), str) or type(b.get("started")) not in (int, float):
+                raise _BadRequest(400, "Invalid parameters.")
+            self._send(200, json.dumps(kill(b["pid"], b["name"], b["started"])))
         elif url.path == "/api/health/run":
             q = parse_qs(url.query)
             mode = q.get("mode", ["quick"])[0]
@@ -668,23 +803,23 @@ _tray_running = False
 
 def main():
     global _tray_running
+    try:
+        server = Server((HOST, PORT), Handler)
+    except OSError:
+        # Already running: just open the browser. If that monitor is elevated, the page explains how to open it
+        if "--no-browser" not in sys.argv:
+            open_as_user(f"http://{HOST}:{PORT}")
+        return
     threading.Thread(target=refresh_services_forever, daemon=True).start()
     threading.Thread(target=collect_forever, daemon=True).start()
     health.start_background()
     # Heavier checks prepared ahead of time, after startup, so the tabs open immediately
     threading.Timer(15, audit.auditor.refresh_async).start()
     threading.Timer(30, cleanup.cleaner.scan_async).start()
-    try:
-        server = ThreadingHTTPServer((HOST, PORT), Handler)
-    except OSError:
-        # Already running: just open the browser
-        if "--no-browser" not in sys.argv:
-            webbrowser.open(f"http://{HOST}:{PORT}")
-        return
     print(f"PC-control running at http://{HOST}:{PORT}  (Ctrl+C to quit)")
     if "--no-browser" not in sys.argv:
-        threading.Timer(1.0, lambda: webbrowser.open(f"http://{HOST}:{PORT}")).start()
-    icon = tray.Tray(f"http://{HOST}:{PORT}", health.sentinel, lambda: os._exit(0)) if "--tray" in sys.argv else None
+        threading.Timer(1.0, open_dashboard).start()
+    icon = tray.Tray(open_dashboard, health.sentinel, lambda: os._exit(0)) if "--tray" in sys.argv else None
     if icon and icon.available():
         # The icon must run on the main thread; the server moves to a secondary thread
         threading.Thread(target=server.serve_forever, daemon=True).start()

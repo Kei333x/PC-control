@@ -4,11 +4,14 @@ records everything in the journal and knows how to go back (Undo from the Journa
 Actions that touch HKLM, services, network adapters or the firewall require administrator rights:
 several actions together go through a single UAC prompt.
 """
+import ipaddress
 import json
 import os
+import re
 
 import journal
 import runner
+from winsafe import open_as_user, system_exe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -192,6 +195,128 @@ def describe(aid, params):
     return t
 
 
+# ---------------------------------------------------------------- allowed values
+# Closed lists: whatever asks for an action (the page, the PC check-up, an entry of the Journal, which is a file the
+# user's programs can edit), only these settings can be touched, with or without administrator rights.
+
+_CDM = r"HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"
+REG_ALLOWED = {(p.lower(), n.lower()) for p, n in [
+    (r"HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled"),
+    (r"HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl", "CrashDumpEnabled"),
+    (r"HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections"),
+    (r"HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection", "AllowTelemetry"),
+    (r"HKLM:\SOFTWARE\Policies\Microsoft\Windows\System", "PublishUserActivities"),
+    (r"HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "EnableLUA"),
+    (r"HKCU:\Software\Microsoft\GameBar", "AutoGameModeEnabled"),
+    (r"HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo", "Enabled"),
+    (r"HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled"),
+    (_CDM, "SilentInstalledAppsEnabled"), (_CDM, "SubscribedContent-338388Enabled"),
+    (_CDM, "SubscribedContent-338393Enabled"), (_CDM, "SubscribedContent-338389Enabled"),
+    (r"HKCU:\SOFTWARE\Microsoft\Input\TIPC", "Enabled"),
+    (r"HKCU:\SOFTWARE\Microsoft\Siuf\Rules", "NumberOfSIUFInPeriod"),
+]}
+POWER_ALLOWED = {("SUB_SLEEP", "STANDBYIDLE"), ("SUB_SLEEP", "HIBERNATEIDLE"), ("SUB_SLEEP", "HYBRIDSLEEP"), ("SUB_DISK", "DISKIDLE"),
+                 ("SUB_PCIEXPRESS", "ASPM"), ("2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226"),
+                 ("19cbb8fa-5279-450e-9fac-8a3d5fedd0c1", "12bbebe6-58d6-4636-95bb-3217ef867c1a")}
+SERVICES_ALLOWED = {"SysMain", "WSearch"}
+_GUID = r"\{?[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}?"
+_DOH_KEY = re.compile(r"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\" + _GUID
+                      + r"\\DohInterfaceSettings\\Doh\\([0-9a-fA-F.:]+)", re.I)
+
+
+def _need(condition):
+    if not condition:
+        raise ValueError
+
+
+def _matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def _number(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2 ** 64
+
+
+def _plain_name(value):
+    """PowerShell treats these characters as wildcards: a name with them could match other items."""
+    return isinstance(value, str) and 0 < len(value) <= 260 and not re.search(r"[*?\[\]`\x00-\x1f]", value)
+
+
+def _list(params, key="items"):
+    items = params.get(key)
+    _need(isinstance(items, list) and 0 < len(items) <= 500)
+    return items
+
+
+def _check_startup(i):
+    _need(i.get("scope") in ("HKCU", "HKLM", "HKLM32") and _plain_name(i.get("name")))
+
+
+def _check_nic(p):
+    _need(_plain_name(p.get("name")) and _plain_name(p.get("pnp")))
+    _need(not p.get("classKey") or _matches(r"\d{4}", p["classKey"]))
+
+
+def _validate(aid, p):
+    """Raises ValueError (or a type error) if the parameters go beyond what the PC check-up can propose."""
+    _need(isinstance(p, dict))
+    if aid == "power.restore":
+        _need(_matches(_GUID, p.get("scheme")) and (not p.get("overlay") or _matches(_GUID, p["overlay"])))
+    elif aid == "power.settings":
+        for i in _list(p):
+            _need((i.get("sub"), i.get("set")) in POWER_ALLOWED and all(i.get(k) is None or _number(i[k]) for k in ("ac", "dc")))
+    elif aid == "reg.set":
+        for i in _list(p):
+            _need((i["path"].lower(), i["name"].lower()) in REG_ALLOWED and i.get("type") == "DWord" and _number(i.get("value")))
+    elif aid == "reg.restore":
+        for i in _list(p):
+            doh = _DOH_KEY.fullmatch(i["path"])
+            if doh:
+                ipaddress.ip_address(doh.group(1))
+                _need(i["name"] == "DohFlags")
+            else:
+                _need((i["path"].lower(), i["name"].lower()) in REG_ALLOWED)
+            _need(i.get("type") in ("DWord", "QWord") and (not i.get("exists") or _number(i.get("value"))))
+    elif aid == "startup.toggle":
+        _check_startup(p)
+    elif aid in ("startup.orphans", "startup.restore"):
+        for i in _list(p):
+            _check_startup(i)
+            _need(not i.get("hex") or _matches(r"(?:[0-9a-f]{2}){1,64}", i["hex"]))
+    elif aid == "svc.start":
+        _need(p.get("name") in SERVICES_ALLOWED and p.get("start") in ("auto", "delayed-auto", "demand", "disabled"))
+    elif aid == "nic.power":
+        _check_nic(p)
+        _need(isinstance(p.get("keywords"), list) and all(_matches(r"\*?\w{1,64}", k) for k in p["keywords"]))
+    elif aid == "nic.restore":
+        _check_nic(p)
+        b = p["before"]
+        _need(all(_matches(r"\*?\w{1,64}", k) and _matches(r"[\w.-]{0,64}", v) for k, v in (b.get("kw") or {}).items()))
+        cap = b.get("pnpCap")
+        _need(not cap or not cap.get("exists") or _number(cap.get("value")))
+    elif aid == "dns.doh":
+        _need(_matches(_GUID, p.get("guid")))
+        for ip in _list(p, "servers"):
+            _need(isinstance(ip, str) and "%" not in ip)
+            ipaddress.ip_address(ip)
+    elif aid in ("fw.on", "fw.restore"):
+        _need(set(_list(p, "profiles")) <= {"Domain", "Private", "Public"})
+    elif aid == "wsl.config":
+        _need(_number(p.get("memory")) and 1 <= p["memory"] <= 4096)
+    elif aid == "wsl.restore":
+        _need(p.get("content") is None or isinstance(p["content"], str))
+    else:
+        _need(aid in ("power.plan", "defender.rt", "defender.rt.off", "smb1.off", "smb1.on"))
+
+
+def allowed(aid, params):
+    try:
+        _validate(aid, params)
+        return True
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
 # ---------------------------------------------------------------- actions in Python (no PowerShell)
 
 def _wslconfig(params):
@@ -220,15 +345,18 @@ def _wslrestore(params):
 
 PY = {"wsl.config": _wslconfig, "wsl.restore": _wslrestore}
 
-# Programs and addresses the "Open" button can open (no arbitrary commands from the page)
-OPEN_PREFIXES = ("ms-settings:", "windowsdefender:", "https://")
-OPEN_EXACT = {"devmgmt.msc", "SystemPropertiesAdvanced.exe", "taskmgr.exe", "services.msc", "eventvwr.msc"}
+# What the "Open" button can open: Windows pages only. Web addresses are normal links, opened by the browser itself.
+OPEN_PAGES = re.compile(r"ms-settings:[a-z-]*|windowsdefender:(//[a-z]+)?")
+OPEN_TOOLS = {"devmgmt.msc", "SystemPropertiesAdvanced.exe"}
 
 
 def open_target(uri):
-    if not (uri.startswith(OPEN_PREFIXES) or uri in OPEN_EXACT):
+    if OPEN_PAGES.fullmatch(uri):
+        open_as_user(uri)
+    elif uri in OPEN_TOOLS:
+        os.startfile(system_exe(uri))
+    else:
         return False
-    os.startfile(uri)
     return True
 
 
@@ -246,7 +374,7 @@ def _run_ps_batch(batch):
 
 def run(items, record=True):
     """items: [{"id": ..., "params": {...}}]. Returns a list of outcomes {id, ok, msg, journal}."""
-    known = [it for it in items if it.get("id") in PS or it.get("id") in PY]
+    known = [it for it in items if (it.get("id") in PS or it.get("id") in PY) and allowed(it["id"], it.get("params") or {})]
     if record:
         try:
             journal.check()
@@ -280,7 +408,7 @@ def run(items, record=True):
         out.append({"id": aid, "ok": bool(res.get("ok")), "msg": res.get("msg") or "", "journal": entry["id"] if entry else None})
     for it in items:
         if it not in known:
-            out.append({"id": it.get("id"), "ok": False, "msg": "Unknown action."})
+            out.append({"id": it.get("id"), "ok": False, "msg": "Action not allowed: these settings are not among those the monitor can change."})
     return out
 
 

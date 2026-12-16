@@ -4,6 +4,7 @@ with a status (ok / info / warn / bad), an explanation and, where it makes sense
 It works without administrator rights: the few settings it cannot read are reported as such.
 Groups: Power, Startup, System, Network, Privacy, Security, Drivers and BIOS.
 """
+import hashlib
 import json
 import os
 import threading
@@ -180,12 +181,13 @@ $Results['data'] = $R
 
 # ---------------------------------------------------------------- evaluation
 
+def _uid(aid, params):
+    """Code the page sends back to apply an action. Same action, same code: it survives a refresh of the check-up."""
+    return hashlib.sha256(json.dumps([aid, params], sort_keys=True).encode("utf-8")).hexdigest()[:24]
+
+
 def _act(aid, label, params=None, admin=False, confirm="", recommended=True):
-    return {"id": aid, "label": label, "params": params or {}, "admin": admin, "confirm": confirm, "recommended": recommended}
-
-
-def _open(label, uri):
-    return {"id": "open", "label": label, "params": {"uri": uri}, "admin": False, "confirm": "", "recommended": False}
+    return {"uid": _uid(aid, params or {}), "id": aid, "label": label, "params": params or {}, "admin": admin, "confirm": confirm, "recommended": recommended}
 
 
 def _item(group, key, title, status, value, why, actions=None, links=None):
@@ -527,12 +529,16 @@ def evaluate(R):
     return items
 
 
+def _toggle_params(s):
+    return {"scope": s["scope"], "name": s["name"], "folder": bool(s.get("folder")), "enable": not s.get("enabled")}
+
+
 def startup_list(R):
     out = []
     for s in R.get("startup") or []:
         if not s.get("command") and not s.get("folder"):
             continue
-        out.append({"scope": s["scope"], "name": s["name"], "command": s.get("command") or "", "enabled": s.get("enabled"),
+        out.append({"uid": _uid("startup.toggle", _toggle_params(s)), "scope": s["scope"], "name": s["name"], "command": s.get("command") or "", "enabled": s.get("enabled"),
                     "folder": s.get("folder"), "exists": s.get("exeExists"), "signature": s.get("signature"), "admin": s["scope"] != "HKCU"})
     return sorted(out, key=lambda s: s["name"].lower())
 
@@ -562,6 +568,15 @@ class Auditor:
         finally:
             with self.lock:
                 self.running = False
+
+    def resolve(self, uids):
+        """Codes sent by the page -> actions. Only what the last check-up proposed exists here; the rest becomes an unknown action."""
+        with self.lock:
+            proposed = {a["uid"]: {"id": a["id"], "params": a["params"]} for i in self.items for a in i["actions"]}
+            for s in (self.raw or {}).get("startup") or []:
+                params = _toggle_params(s)
+                proposed[_uid("startup.toggle", params)] = {"id": "startup.toggle", "params": params}
+        return [proposed.get(u) for u in uids]
 
     def refresh_async(self):
         threading.Thread(target=self.refresh, daemon=True).start()

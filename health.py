@@ -10,6 +10,7 @@ import ctypes
 import json
 import os
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -17,6 +18,8 @@ from ctypes import wintypes
 from datetime import datetime
 
 import psutil
+
+from winsafe import CREATE_NO_WINDOW, EXPLORER, POWERSHELL, is_admin, is_link, ps_quote, verified_script
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "crash_analyzer.ps1")
@@ -187,13 +190,6 @@ SEE_MASK_NOCLOSEPROCESS = 0x40
 ERROR_CANCELLED = 1223
 
 
-def is_admin():
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:
-        return False
-
-
 def _quote(a):
     return '"' + a.replace('"', '\\"') + '"' if (" " in a or not a) else a
 
@@ -303,7 +299,7 @@ class Analyzer:
             return False
         z = d + ".zip"
         if os.path.isfile(z):
-            subprocess.Popen(["explorer.exe", f"/select,{z}"])
+            subprocess.Popen([EXPLORER, f"/select,{z}"])
         else:
             os.startfile(d)
         return True
@@ -324,22 +320,24 @@ class Analyzer:
             if self.job and self.job.get("state") in ("starting", "running"):
                 return {"ok": False, "message": "An analysis is already running."}
             os.makedirs(REPORTS, exist_ok=True)
-            rid = f"{os.environ.get('COMPUTERNAME', 'PC')}-{datetime.now():%Y%m%d-%H%M%S}-{mode}"
+            if is_link(REPORTS):  # the analysis writes with administrator rights: never through a link
+                return {"ok": False, "message": "The crash_reports folder is a link: replace it with a normal folder."}
+            # random suffix: nobody can prepare a file or a link with this name in advance
+            rid = f"{os.environ.get('COMPUTERNAME', 'PC')}-{datetime.now():%Y%m%d-%H%M%S}-{mode}-{secrets.token_hex(8)}"
             out = os.path.join(REPORTS, rid)
             status_file = os.path.join(REPORTS, f".status-{rid}.json")
             self.job = {"id": rid, "state": "starting", "mode": mode, "lang": lang, "days": days,
                         "started": time.time(), "step": 0, "total": 13 if mode == "full" else 8,
                         "text": "Waiting for Windows permission (UAC)…", "status_file": status_file, "message": ""}
-        args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", SCRIPT,
-                "-Mode", mode, "-Lang", lang, "-Days", str(days), "-OutDir", out, "-Json",
-                "-StatusFile", status_file, "-WinDbg", windbg, "-NoOpen"]
+        with open(SCRIPT, "rb") as f:
+            args = verified_script(SCRIPT, f.read(), f"-Mode {ps_quote(mode)} -Lang {ps_quote(lang)} -Days {int(days)} -OutDir {ps_quote(out)}"
+                                   f" -Json -StatusFile {ps_quote(status_file)} -WinDbg {ps_quote(windbg)} -NoOpen")
         threading.Thread(target=self._run, args=(args,), daemon=True).start()
         return {"ok": True, "id": rid}
 
     def _run(self, args):
         try:
-            proc = ElevatedProcess(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
-                                                r"System32\WindowsPowerShell\v1.0\powershell.exe"), args)
+            proc = ElevatedProcess(POWERSHELL, args)
         except PermissionError as e:
             with self.lock:
                 self.job.update(state="cancelled" if str(e) == "cancelled" else "error",

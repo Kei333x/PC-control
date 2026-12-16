@@ -117,6 +117,7 @@ def actions(journal, monkeypatch):
         return [{"ok": True, "msg": ""} for _ in batch]
     monkeypatch.setattr(module, "PS", {"fake.change": ""})
     monkeypatch.setattr(module, "_run_ps_batch", fake_batch)
+    monkeypatch.setattr(module, "allowed", lambda aid, params: True)
     monkeypatch.setattr(module, "describe", lambda aid, params: aid)
     monkeypatch.setattr(module, "_undo_spec", lambda aid, params, res: {"action": aid, "params": {}})
     module.applied = applied

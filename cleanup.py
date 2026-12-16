@@ -16,8 +16,30 @@ import psutil
 
 import journal
 import runner
+from winsafe import CREATE_NO_WINDOW, is_admin
 
-CREATE_NO_WINDOW = 0x08000000
+# PowerShell deletion that never goes through junctions and symbolic links: the link itself is removed, its target is
+# left alone. With administrator rights a link prepared by another program could otherwise delete anything.
+PS_REMOVE_TREE = r"""
+function Long-Path($p) { if ($p.StartsWith('\\')) { $p } else { '\\?\' + $p } }
+function Test-Link($p) { ([IO.File]::GetAttributes((Long-Path $p)) -band [IO.FileAttributes]::ReparsePoint) -ne 0 }
+function Test-LinkAbove($p) {
+  for ($d = [IO.Path]::GetDirectoryName($p); $d; $d = [IO.Path]::GetDirectoryName($d)) { if (Test-Link $d) { return $true } }
+  $false
+}
+function Remove-Tree($p) {
+  try {
+    $l = Long-Path $p
+    $a = [IO.File]::GetAttributes($l)
+    $isDir = ($a -band [IO.FileAttributes]::Directory) -ne 0
+    if (($a -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+      if ($isDir) { foreach ($e in [IO.Directory]::GetFileSystemEntries($l)) { Remove-Tree ($e.Substring($l.Length - $p.Length)) } }
+      if (($a -band [IO.FileAttributes]::ReadOnly) -ne 0) { [IO.File]::SetAttributes($l, [IO.FileAttributes]::Normal) }
+    }
+    if ($isDir) { [IO.Directory]::Delete($l, $false) } else { [IO.File]::Delete($l) }
+  } catch {}
+}
+"""
 LOCAL = os.environ.get("LOCALAPPDATA", "")
 ROAMING = os.environ.get("APPDATA", "")
 WINDIR = os.environ.get("SystemRoot", r"C:\Windows")
@@ -44,18 +66,18 @@ TARGETS = [
     {"id": "temp", "group": "Windows", "title": "User temporary files", "paths": [os.environ.get("TEMP", "")],
      "clean": "files", "age": 86400, "note": "Only files older than one day: those in use by open programs are left alone.", "rec": True},
     {"id": "wintemp", "group": "Windows", "title": "Windows temporary files", "paths": [os.path.join(WINDIR, "Temp")],
-     "clean": "ps", "admin": True, "ps": "Get-ChildItem -LiteralPath \"$env:SystemRoot\\Temp\" -Force | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue",
+     "clean": "ps", "admin": True, "ps": "Get-ChildItem -LiteralPath \"$env:SystemRoot\\Temp\" -Force | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | ForEach-Object { Remove-Tree $_.FullName }",
      "note": "Only files older than one day.", "rec": True},
     {"id": "crashdumps", "group": "Windows", "title": "Program crash dumps", "paths": [os.path.join(LOCAL, "CrashDumps")],
      "clean": "files", "age": 0, "note": "Only developers need them, to understand a crash that already happened.", "rec": True},
     {"id": "wer", "group": "Windows", "title": "Windows error reports", "paths": [os.path.join(PROGRAMDATA, r"Microsoft\Windows\WER\ReportArchive"), os.path.join(PROGRAMDATA, r"Microsoft\Windows\WER\ReportQueue")],
-     "clean": "ps", "admin": True, "ps": "foreach ($d in \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\", \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\") { Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }",
+     "clean": "ps", "admin": True, "ps": "foreach ($d in \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\", \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\") { if ((Test-Path -LiteralPath $d) -and -not (Test-Link $d)) { Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-Tree $_.FullName } } }",
      "note": "Reports already sent to Microsoft or queued to be sent.", "rec": True},
     {"id": "minidump", "group": "Windows", "title": "Blue screen dumps", "paths": [os.path.join(WINDIR, "Minidump"), os.path.join(WINDIR, "MEMORY.DMP")],
      "clean": "ps", "admin": True, "ps": "Get-ChildItem -LiteralPath \"$env:SystemRoot\\Minidump\" -Filter *.dmp -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath \"$env:SystemRoot\\MEMORY.DMP\" -Force -ErrorAction SilentlyContinue",
      "note": "Crash Analyzer uses them to work out which driver causes the blue screens: delete them only after running an analysis.", "rec": False},
     {"id": "wudownload", "group": "Windows", "title": "Windows Update downloads already installed", "paths": [os.path.join(WINDIR, r"SoftwareDistribution\Download")],
-     "clean": "ps", "admin": True, "ps": "Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue; Get-ChildItem -LiteralPath \"$env:SystemRoot\\SoftwareDistribution\\Download\" -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Start-Service wuauserv, bits -ErrorAction SilentlyContinue",
+     "clean": "ps", "admin": True, "ps": "Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue; Get-ChildItem -LiteralPath \"$env:SystemRoot\\SoftwareDistribution\\Download\" -Force | ForEach-Object { Remove-Tree $_.FullName }; Start-Service wuauserv, bits -ErrorAction SilentlyContinue",
      "note": "Windows downloads them again if needed. Do not do this while an update is in progress.", "rec": False},
     {"id": "dism", "group": "Windows", "title": "Superseded Windows components (DISM)", "paths": [], "sizeless": True,
      "clean": "ps", "admin": True, "ps": "Dism.exe /Online /Cleanup-Image /StartComponentCleanup /Quiet | Out-Null",
@@ -212,6 +234,9 @@ class Cleaner:
                     except OSError:
                         pass  # file in use: it stays
             return ""
+        if kind in ("cmd", "docker") and is_admin():
+            raise RuntimeError("not available while the monitor runs as administrator: this tool is installed in a folder that "
+                               "any program can change. Start the monitor normally and try again")
         if kind == "cmd":
             cmd = list(t["cmd"])
             exe = _which(cmd[0]) or cmd[0]
@@ -262,7 +287,7 @@ class Cleaner:
                 except Exception as e:
                     results[t["id"]] = (False, str(e))
             if ps_items:
-                body = []
+                body = [PS_REMOVE_TREE]
                 for i, t in enumerate(ps_items):
                     code = t["ps"] if t["clean"] == "ps" else _VHD_PS
                     body.append(f"try {{ {code}; $Results['t{i}'] = 'ok' }} catch {{ $Results['t{i}'] = \"$_\" }}")
@@ -304,7 +329,7 @@ Get-Process 'Docker Desktop', 'com.docker.backend', 'com.docker.build' -ErrorAct
 Start-Sleep 3; wsl.exe --shutdown; Start-Sleep 5
 $v = $In.vhd
 if (Get-Command Optimize-VHD -ErrorAction SilentlyContinue) { Optimize-VHD -Path $v -Mode Full }
-else { $s = Join-Path $env:TEMP 'mp-compact.txt'; "select vdisk file=`"$v`"`nattach vdisk readonly`ncompact vdisk`ndetach vdisk" | Set-Content $s -Encoding ASCII; diskpart /s $s | Out-Null; Remove-Item $s -Force }
+else { "select vdisk file=`"$v`"`nattach vdisk readonly`ncompact vdisk`ndetach vdisk" | diskpart.exe | Out-Null }
 """
 
 cleaner = Cleaner()

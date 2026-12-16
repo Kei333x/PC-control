@@ -10,7 +10,7 @@ import time
 import winreg
 from ctypes import wintypes
 
-CREATE_NO_WINDOW = 0x08000000
+from winsafe import CREATE_NO_WINDOW, POWERSHELL
 
 # ---------------------------------------------------------------- open windows
 
@@ -96,7 +96,7 @@ def _powershell(script, stdin=None, timeout=120):
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
     # Without PSModulePath: if inherited from PowerShell 7 it prevents Windows PowerShell from loading its modules
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc], env=env,
+    r = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", enc], env=env,
                        input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=timeout, creationflags=CREATE_NO_WINDOW)
     return json.loads(r.stdout) if r.stdout.strip() else None

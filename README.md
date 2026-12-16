@@ -200,8 +200,9 @@ The same settings can be given with the environment variables `CRASH_MODE` (`1`/
   - online search buttons: they open Google in the browser with the process name or the motherboard model;
   - full Crash Analyzer analysis with WinDbg: downloads debug symbols from Microsoft servers.
 - **Reversible changes**: before changing a setting the monitor saves the previous value in the Journal, from which you can undo it. Deletions only concern what regenerates on its own or the leftovers you choose, using the Recycle Bin when possible.
-- **Administrator rights**: operations that need them go through an explicit UAC prompt. With `Start as administrator.bat` the whole server runs with elevated privileges: use it only when you need to see protected system processes.
-- **Request protection**: requests that change the system (`POST`) check the Origin and Host headers. There is not yet a session secret, nor the same check on read requests: they are among the planned improvements in [`ROADMAP.md`](ROADMAP.md).
+- **Administrator rights**: operations that need them go through an explicit UAC prompt. With `Start as administrator.bat` the whole server runs with elevated privileges: use it only when you need to see protected system processes. In this mode the dashboard opens only from the monitor itself or from its icon, not by typing the address, and the cleanups of development tools are not available.
+- **Request protection**: every request must come from the dashboard: the server checks the Host and Origin headers and a session key, new at each start, that only the page receives. Settings that can be changed are a closed list decided by the server.
+- **What it does not protect from**: a malicious program already running with your user account. It can read the page like the browser does and can modify the files of the monitor, which are in a normal folder.
 - **Crash Analyzer reports**: they contain data from your PC, see the warning in the [Crash Analyzer](#crash-analyzer) section.
 - **Local data**: journal, benchmarks and settings are in `data\`, reports in `crash_reports\`; both folders are excluded from the repository.
 
@@ -229,6 +230,8 @@ Restart the monitor to apply the changes.
 
 ## Local API
 
+Requests to `/api/…` need the `X-Session-Key` header with the key found in the dashboard page (`<meta name="session-key">`, first word). `/api/icon` and `/api/health/file` take the second word in the `k` parameter instead.
+
 | Endpoint | Description |
 |---|---|
 | `GET /api/processes` | List of processes with resources, descriptions and context, plus system data |
@@ -243,15 +246,15 @@ Restart the monitor to apply the changes.
 | `POST /api/health/open?id=...` | Opens the report's ZIP or folder in File Explorer |
 | `GET /api/health/history?days=90` | Critical events per day and category, with the Journal markers |
 | `GET /api/audit` · `POST /api/audit/refresh` | PC check-up items and the list of startup programs / new check |
-| `POST /api/actions/run` | Applies one or more changes (JSON body `{"items":[{"id":…,"params":{…}}]}`) |
+| `POST /api/actions/run` | Applies one or more changes (JSON body `{"uids":[…]}`, with the `uid` of the actions listed by `GET /api/audit`) |
 | `GET /api/journal` · `POST /api/journal/undo?id=` · `POST /api/journal/note` · `POST /api/journal/delete?id=` | Journal: list, undo, manual notes |
 | `GET /api/cleanup` · `POST /api/cleanup/scan` · `POST /api/cleanup/run` · `POST /api/cleanup/open?id=` | Cleanup: sizes, recalculation, emptying (`{"ids":[…]}`), opening the folder |
 | `GET /api/bigfiles` · `POST /api/bigfiles/scan` · `POST /api/bigfiles/cancel` · `POST /api/bigfiles/reveal` · `POST /api/bigfiles/delete` | Large files: state and results with progress, start (`{"min":bytes}`), stop, opening in File Explorer (`{"path":…}`), deletion of only the "left unused" items from the last search (`{"paths":[…],"permanent":false}`) |
 | `GET /api/gamemode` · `POST /api/gamemode/settings` · `POST /api/gamemode/on` · `POST /api/gamemode/off` | Game mode |
 | `GET /api/bench` · `POST /api/bench/run` · `POST /api/bench/delete?id=` | Benchmark |
 | `GET /api/settings` · `POST /api/settings/autostart` | Automatic startup and icon |
-| `POST /api/open` | Opens a Windows Settings page or an `https://` address in the browser |
-| `POST /api/kill?pid=N` | Ends the process (with an Origin and Host check) |
+| `POST /api/open` | Opens a Windows Settings or Windows Security page |
+| `POST /api/kill` | Ends the process (`{"pid":…,"name":…,"started":…}`, as listed by `GET /api/processes`) |
 
 ## Project structure
 
@@ -265,6 +268,7 @@ Restart the monitor to apply the changes.
 | `audit.py` | Configuration audit (Optimization tab): read-only data collection and evaluation of the items |
 | `actions.py` | Changes that can be applied from the Optimization tab: previous value, apply, undo |
 | `runner.py` | Running PowerShell scripts, with a single UAC prompt per group of operations |
+| `winsafe.py` | Safe start of Windows programs: full paths, verified scripts, programs opened without administrator rights |
 | `journal.py` | Journal of interventions (`data\journal.json`) |
 | `cleanup.py` | Guided cleanup: sizes and emptying of caches and temporary files |
 | `bigfiles.py` | Large files: on-request search by category, deletable leftovers (Recycle Bin, UAC), also runnable on its own (`python bigfiles.py [GB]`) |
@@ -304,7 +308,7 @@ Reports and proposals are welcome in [Issues](https://github.com/Kei333x/PC-cont
 - The easiest way to contribute is to [add a program description](#how-to-add-a-description).
 - Ideas and planned improvements: [`ROADMAP.md`](ROADMAP.md). Release notes: [`CHANGELOG.md`](CHANGELOG.md).
 - Project constraints: no external libraries in the interface, compatibility with Windows PowerShell 5.1, every change to the system must be undoable.
-- Automated tests cover the Journal and the reading of the event log so far: `python -m pytest` (needs `pip install -r requirements-dev.txt`) and `powershell.exe -NoProfile -Command "Invoke-Pester .\tests\ps"` (Pester 3.4, included in Windows). They use temporary folders and do not change the system.
+- Automated tests cover the Journal, the event log, the local server, the actions and the deletions with administrator rights: `python -m pytest` (needs `pip install -r requirements-dev.txt`) and `powershell.exe -NoProfile -Command "Invoke-Pester .\tests\ps"` (Pester 3.4, included in Windows). They use temporary folders and do not change the system.
 
 ## License
 

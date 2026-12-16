@@ -8,7 +8,6 @@
 import os
 import sys
 import threading
-import webbrowser
 import winreg
 
 import journal
@@ -74,8 +73,8 @@ def _toggle_autostart(icon):
 
 
 class Tray:
-    def __init__(self, url, sentinel, on_exit):
-        self.url = url
+    def __init__(self, open_dashboard, sentinel, on_exit):
+        self.open_dashboard = open_dashboard
         self.sentinel = sentinel
         self.on_exit = on_exit
         self.icon = None
@@ -109,7 +108,7 @@ class Tray:
     def run(self):
         """Blocks the calling thread (must run on the main thread)."""
         import pystray
-        open_dash = lambda *_: (setattr(self, "alert", False), self.icon and setattr(self.icon, "icon", _icon_image(False)), webbrowser.open(self.url))
+        open_dash = lambda *_: (setattr(self, "alert", False), self.icon and setattr(self.icon, "icon", _icon_image(False)), self.open_dashboard())
         menu = pystray.Menu(
             pystray.MenuItem("Open PC-control", open_dash, default=True),
             pystray.MenuItem(self._status_text, None, enabled=False),
