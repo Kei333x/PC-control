@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="session-key" content="">
 <title>PC-control</title>
 <style>
 :root{
@@ -224,6 +225,7 @@ input[type=text]{padding:8px 11px;border-radius:9px;border:1px solid var(--line)
   <button class="tab" data-view="journal">Journal</button>
 </div>
 
+<div id="lostNote" class="alert" hidden>This page is no longer connected to the monitor. Reload it or, if this note stays, open the dashboard from the monitor icon in the notification area.</div>
 <div id="view-proc">
 <div id="adminNote" class="notice" hidden>ℹ️ The monitor is not running as administrator: the path, description and resource usage of some system processes may not be visible. Use <b>“Start as administrator.bat”</b> to see everything.</div>
 
@@ -404,13 +406,22 @@ let data = {processes:[],system:{}}, sortKey="cpu", sortDir=-1, cat="All", group
 let selected = null; // {type:'pid', pid} | {type:'group', name}
 
 const $ = id => document.getElementById(id);
+// Session key written by the server in the page. Kept only in memory: browsers save their storage in files that other programs can read
+const [KEY="",READ_KEY=""] = document.querySelector('meta[name="session-key"]').content.split(" ");
+try{ sessionStorage.removeItem("session-key"); }catch(e){}
+if(location.pathname.startsWith("/open/")) history.replaceState(null,"","/");
+async function api(url, opt={}){
+  const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),"X-Session-Key":KEY}});
+  if(r.status===403){ $("lostNote").hidden=false; throw new Error("session"); }
+  return r;
+}
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function fmtB(b){ if(!b) return "0 B"; const u=["B","KB","MB","GB","TB"]; let i=Math.floor(Math.log(b)/Math.log(1024)); i=Math.min(i,4); return (b/1024**i).toFixed(i>=3?2:(i?1:0))+" "+u[i]; }
 function fmtRate(b){ return b<1024 ? (b?"<1 KB/s":"–") : fmtB(b)+"/s"; }
 function fmtDur(s){ s=Math.floor(s); const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60); return (d?d+"d ":"")+(h?h+"h ":"")+m+"m"; }
 function toast(t){ const e=$("toast"); e.textContent=t; e.classList.add("show"); setTimeout(()=>e.classList.remove("show"),3000); }
 const iconState = {}; // exe path -> "loading" | "ok" | "none"
-const iconUrl = path => "/api/icon?path=" + encodeURIComponent(path);
+const iconUrl = path => "/api/icon?k=" + READ_KEY + "&path=" + encodeURIComponent(path);
 let renderQueued = false;
 function scheduleRender(){ if(renderQueued) return; renderQueued = true; setTimeout(()=>{ renderQueued=false; render(); }, 150); }
 function icoHtml(p){
@@ -522,6 +533,8 @@ function renderStats(){
     b.className="hbadge "+(n?"bad":"ok");
     b.textContent = n ? `⚠ ${n} critical event${n===1?"":"s"} since startup` : "✓ No critical errors since startup";
     $("tabHealthCnt").hidden=!n; $("tabHealthCnt").textContent=n;
+  } else if(s.health&&s.health.error){
+    $("hbadge").className="hbadge"; $("hbadge").textContent="⚠ Health: event log not readable"; $("tabHealthCnt").hidden=true;
   }
   if(s.net&&s.net.up){
     $("s-net").textContent=`↓ ${fmtRate(s.net.rx)}  ↑ ${fmtRate(s.net.tx)}`;
@@ -610,12 +623,12 @@ async function openPid(pid){
     <div>Loading…</div><div></div></div></div>
   ${fileBlock(p)}
   <div class="sec" id="d-net"></div>
-  <div class="sec" id="d-kill"><h3>Actions</h3><button class="btn danger" id="killBtn">End process</button></div>`;
+  <div class="sec" id="d-kill"><h3>Actions</h3>${p.closable==="no"?`<div class="sub">This process is critical for Windows: the monitor does not end it.</div>`:`<button class="btn danger" id="killBtn">End process</button>`}</div>`;
   updateRes(p);
-  $("killBtn").onclick = () => askKill(p);
+  if($("killBtn")) $("killBtn").onclick = () => askKill(p);
   render();
   try{
-    const d = await (await fetch("/api/details?pid="+pid)).json();
+    const d = await (await api("/api/details?pid="+pid)).json();
     if(!selected||selected.pid!==pid) return;
     if(d.error){ $("d-run").innerHTML=`<div>Status</div><div>${esc(d.error)}</div>`; return; }
     const link = x => `<a data-pid="${x.pid}">${esc(x.name||"protected process")} (${x.pid})</a>`;
@@ -640,13 +653,14 @@ function updateRes(p){
   el.innerHTML=resTiles(p);
 }
 function askKill(p){
-  const warn = p.closable==="no" ? "<b>Warning:</b> this is a critical process, and ending it can freeze or restart Windows. " : p.closable==="caution" ? "This process is useful to the system: ending it can cause problems. " : "";
+  const warn = p.closable==="caution" ? "This process is useful to the system: ending it can cause problems. " : "";
   $("d-kill").innerHTML=`<h3>Actions</h3><div class="explain">${warn}End <b>${esc(p.name)}</b> (PID ${p.pid})? Any unsaved data will be lost.
     <div style="margin-top:10px;display:flex;gap:8px"><button class="btn danger solid" id="kYes">Yes, end it</button><button class="btn" id="kNo">Cancel</button></div></div>`;
   $("kNo").onclick=()=>openPid(p.pid);
   $("kYes").onclick=async()=>{
-    const r=await (await fetch("/api/kill?pid="+p.pid,{method:"POST"})).json();
-    toast(r.message); if(r.ok) closeDrawer();
+    $("kYes").disabled=true;
+    let r; try{ r=await post("/api/kill",{pid:p.pid,name:p.name,started:p.started}); }catch(e){ r={message:"Server unreachable."}; }
+    toast(r.message); if(r.ok) closeDrawer(); else if($("kYes")) $("kYes").disabled=false;
   };
 }
 
@@ -659,7 +673,7 @@ async function openNetwork(){
   $("d-body").innerHTML=`<div class="explain">Test in progress: about 10 seconds and less than 15 KB of traffic. Avoid heavy downloads in the meantime, or the jitter will look higher than it really is.</div>`;
   render();
   let r;
-  try{ r=await (await fetch("/api/network")).json(); }
+  try{ r=await (await api("/api/network")).json(); }
   catch(e){ if(selected?.type==="net") $("d-body").innerHTML=`<div class="alert">Test failed: the server is not responding.</div>`; return; }
   if(selected?.type!=="net") return;
   const ms=v=>v==null?"–":v.toFixed(1)+" ms";
@@ -714,7 +728,7 @@ $("h-run").onclick=async()=>{
   const q=new URLSearchParams({mode:$("h-mode").value, days:$("h-days").value, lang:$("h-lang").value, windbg:$("h-windbg").checked?"install":"skip"});
   $("h-run").disabled=true;
   try{
-    const r=await (await fetch("/api/health/run?"+q,{method:"POST"})).json();
+    const r=await (await api("/api/health/run?"+q,{method:"POST"})).json();
     if(!r.ok) toast(r.message||"Could not start the analysis.");
   }catch(e){ toast("Server unreachable."); }
   loadHealth();
@@ -723,7 +737,7 @@ $("h-reports").onchange=()=>loadReport($("h-reports").value);
 
 async function loadHealth(){
   clearTimeout(healthTimer);
-  try{ health=await (await fetch("/api/health")).json(); renderHealth(); }catch(e){}
+  try{ health=await (await api("/api/health")).json(); renderHealth(); }catch(e){}
   const st=health?.job?.state;
   if(view==="health") healthTimer=setTimeout(loadHealth, ["starting","running","cancelling"].includes(st)?1500:15000);
 }
@@ -739,7 +753,7 @@ function renderHealth(){
   $("h-recent").innerHTML = rec.length ? `<div class="tbl-wrap"><table><thead><tr><th>When</th><th>Type</th><th>Source</th><th>Message</th></tr></thead><tbody>
     ${rec.map(r=>`<tr><td style="white-space:nowrap">${fmtTs(r.ts)}${r.since_boot?' <span class="sev HIGH">since startup</span>':""}</td><td>${esc(r.label)}</td><td style="white-space:nowrap">${esc(r.provider)} ${r.id}</td><td class="sub">${esc(r.msg||"(no message)")}</td></tr>`).join("")}
     </tbody></table></div><div class="sub" style="margin-top:6px">Updated ${fmtTs(s.updated)}. Showing the latest 10 events from the last 7 days.</div>`
-    : `<div class="sub">No critical events in the last 7 days.</div>`;
+    : `<div class="sub">${s.ok?"No critical events in the last 7 days.":s.error?"Events not available: the event log could not be read.":"Reading events…"}</div>`;
 
   // analysis in progress
   const j=health.job, running = j && ["starting","running","cancelling"].includes(j.state);
@@ -755,13 +769,13 @@ function renderHealth(){
       ${j.message?`<div class="${j.state==="error"?"alert":"notice"}" style="margin:8px 0 0">${esc(j.message)}</div>`:""}`;
   }
   $("h-job").innerHTML=html;
-  if($("h-cancel")) $("h-cancel").onclick=async()=>{ const r=await (await fetch("/api/health/cancel",{method:"POST"})).json(); toast(r.message); loadHealth(); };
+  if($("h-cancel")) $("h-cancel").onclick=async()=>{ const r=await (await api("/api/health/cancel",{method:"POST"})).json(); toast(r.message); loadHealth(); };
 
   // saved reports
   const reps=health.reports||[];
   $("h-report-panel").hidden=!reps.length;
   const sel=$("h-reports"), cur=sel.value;
-  sel.innerHTML = reps.map(r=>`<option value="${esc(r.id)}">${fmtIso(r.generated)} · ${r.mode==="full"?"full":"quick"} · ${r.days} days · ${r.lang.toUpperCase()}${r.high?` · ${r.high} severe`:""}</option>`).join("");
+  sel.innerHTML = reps.map(r=>`<option value="${esc(r.id)}">${fmtIso(r.generated)} · ${r.mode==="full"?"full":"quick"} · ${esc(r.days)} days · ${esc(String(r.lang).toUpperCase())}${r.high?` · ${r.high} severe`:""}</option>`).join("");
   const justDone = j && j.state==="done" && lastJobState && lastJobState!=="done";
   lastJobState = j?.state || null;
   const want = justDone ? j.id : (cur && reps.some(r=>r.id===cur) ? cur : reps[0]?.id);
@@ -770,7 +784,7 @@ function renderHealth(){
 
 async function loadReport(id){
   shownReport=id; reportCat="all"; showMinor=false;
-  try{ reportData=await (await fetch("/api/health/report?id="+encodeURIComponent(id))).json(); }catch(e){ reportData=null; }
+  try{ reportData=await (await api("/api/health/report?id="+encodeURIComponent(id))).json(); }catch(e){ reportData=null; }
   renderReport();
 }
 
@@ -791,11 +805,11 @@ function renderReport(){
   const evs=(r.events||[]).filter(e=>(reportCat==="all"||e.cat===reportCat)&&(showMinor||e.sev!=="low"));
   const lbl=r.labels||{};
   el.innerHTML=`
-    <div class="sub" style="margin-top:6px">${esc(r.computer)} · ${esc(r.model)} · ${fmtIso(r.generated)} · last ${r.days} days · ${r.mode==="full"?"full analysis":"quick analysis"} · duration ${fmtDur(r.duration||0)} · Crash Analyzer ${esc(r.version)}</div>
+    <div class="sub" style="margin-top:6px">${esc(r.computer)} · ${esc(r.model)} · ${fmtIso(r.generated)} · last ${esc(r.days)} days · ${r.mode==="full"?"full analysis":"quick analysis"} · duration ${fmtDur(r.duration||0)} · Crash Analyzer ${esc(r.version)}</div>
     <div class="main-hyp">${esc(r.main)}</div>
     <div class="ctl" style="margin-bottom:12px">
-      <a class="btn" href="/api/health/file?id=${encodeURIComponent(r.id)}&name=REPORT.html" target="_blank" rel="noopener">Open the full report ↗</a>
-      <a class="btn" href="/api/health/file?id=${encodeURIComponent(r.id)}&name=REPORT.txt" target="_blank" rel="noopener">Text version</a>
+      <a class="btn" href="/api/health/file?id=${encodeURIComponent(r.id)}&name=REPORT.html&k=${READ_KEY}" target="_blank" rel="noopener">Open the full report ↗</a>
+      <a class="btn" href="/api/health/file?id=${encodeURIComponent(r.id)}&name=REPORT.txt&k=${READ_KEY}" target="_blank" rel="noopener">Text version</a>
       <button class="btn" id="h-open">📁 Open folder / ZIP to send</button>
     </div>
     <div class="ctl" style="margin-bottom:12px">${(r.kpis||[]).map(k=>`<span class="chip" style="cursor:default"><span class="dot" style="background:${esc(k.color)}"></span><b>${k.count}</b>&nbsp;${esc(k.label)}</span>`).join("")}</div>
@@ -822,11 +836,11 @@ function renderReport(){
     </div>`;
   el.querySelectorAll("[data-cat]").forEach(a=>a.onclick=ev=>{ ev.preventDefault(); reportCat=a.dataset.cat; renderReport(); $("h-events").scrollIntoView({behavior:"smooth"}); });
   $("h-minor").onchange=()=>{ showMinor=$("h-minor").checked; renderReport(); };
-  $("h-open").onclick=async()=>{ await fetch("/api/health/open?id="+encodeURIComponent(r.id),{method:"POST"}); };
+  $("h-open").onclick=async()=>{ await api("/api/health/open?id="+encodeURIComponent(r.id),{method:"POST"}); };
 }
 // ---------- shared helpers
 async function post(url, body){
-  const r=await fetch(url,{method:"POST",headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined});
+  const r=await api(url,{method:"POST",headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined});
   return r.json();
 }
 function modal(title, html, okLabel="Confirm", cancelLabel="Cancel"){
@@ -862,7 +876,7 @@ function tip(html, x, y){
 }
 async function loadHistory(){
   $("hist").innerHTML=`<div class="sub">Reading history…</div>`;
-  try{ histData=await (await fetch("/api/health/history?days="+$("hist-days").value)).json(); }catch(e){ histData=null; }
+  try{ histData=await (await api("/api/health/history?days="+$("hist-days").value)).json(); }catch(e){ histData=null; }
   renderHist();
 }
 $("hist-days").onchange=loadHistory;
@@ -870,7 +884,7 @@ $("hist-table-btn").onclick=()=>{ histTable=!histTable; $("hist-table-btn").text
 window.addEventListener("resize",()=>{ if(view==="health"&&histData&&!histTable) renderHist(); });
 function renderHist(){
   const el=$("hist"), d=histData;
-  if(!d||!d.dates){ el.innerHTML=`<div class="sub">History not available.</div>`; return; }
+  if(!d||!d.dates){ el.innerHTML=d&&d.error?`<div class="alert">Event log not readable: ${esc(d.error)}</div>`:`<div class="sub">History not available.</div>`; return; }
   const n=d.dates.length, tot=d.dates.map((_,i)=>SERIES.reduce((s,k)=>s+d.series[k][i],0));
   const dayLabel=s=>new Date(s+"T12:00").toLocaleDateString("en-GB",{weekday:"short",day:"2-digit",month:"2-digit"});
   const markersByDay={};
@@ -927,7 +941,7 @@ let auditData=null, auditTimer=null, actIndex=[];
 const ST={ok:["✓","OK"],info:["ℹ","To review"],warn:["⚠","Recommended"],bad:["✖","Problem"]};
 async function loadAudit(){
   clearTimeout(auditTimer);
-  try{ auditData=await (await fetch("/api/audit")).json(); renderAudit(); }catch(e){}
+  try{ auditData=await (await api("/api/audit")).json(); renderAudit(); }catch(e){}
   if(auditData?.running) auditTimer=setTimeout(loadAudit,1500);
 }
 $("a-refresh").onclick=async()=>{ await post("/api/audit/refresh"); auditData&&(auditData.running=true); renderAudit(); setTimeout(loadAudit,800); };
@@ -956,7 +970,7 @@ function renderAudit(){
   $("a-groups").querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>runActions([actIndex[+b.dataset.a]]));
   $("a-groups").querySelectorAll("[data-su]").forEach(b=>b.onclick=()=>{
     const s=(a.startup||[])[+b.dataset.su];
-    runActions([{id:"startup.toggle",label:`${s.enabled?"Disable":"Enable"} at startup: ${s.name}`,params:{scope:s.scope,name:s.name,folder:!!s.folder,enable:!s.enabled},admin:s.admin,confirm:""}], !s.admin);
+    runActions([{uid:s.uid,label:`${s.enabled?"Disable":"Enable"} at startup: ${s.name}`,admin:s.admin,confirm:""}], !s.admin);
   });
   wireLinks($("a-groups"));
 }
@@ -981,10 +995,11 @@ async function runActions(list, skipConfirm=false){
   }
   toast(admin?"Waiting for Windows permission…":"Applying…");
   let r;
-  try{ r=await post("/api/actions/run",{items:list.map(a=>({id:a.id,params:a.params}))}); }catch(e){ toast("Server unreachable."); return; }
-  const res=r.results||[], bad=res.filter(x=>!x.ok);
+  try{ r=await post("/api/actions/run",{uids:list.map(a=>a.uid)}); }catch(e){ toast("Server unreachable."); return; }
+  const res=r.results||[{ok:false,msg:r.msg}], bad=res.filter(x=>!x.ok), unsaved=res.filter(x=>x.ok&&!x.journal);
+  if(unsaved.length) await modal("Changes not saved in the Journal", unsaved.map(u=>`<div class="alert" style="margin:6px 0">${esc(u.msg)}</div>`).join(""), "OK", null);
   if(bad.length) await modal("Some changes failed", bad.map(b=>`<div class="alert" style="margin:6px 0">${esc(b.msg||b.id)}</div>`).join(""), "OK", null);
-  else toast(res.length===1?"Change applied. You can undo it from the Journal.":`${res.length} changes applied. You can undo them from the Journal.`);
+  else if(!unsaved.length) toast(res.length===1?"Change applied. You can undo it from the Journal.":`${res.length} changes applied. You can undo them from the Journal.`);
   if(auditData) auditData.running=true;
   setTimeout(loadAudit,1200);
 }
@@ -1004,7 +1019,7 @@ $("a-apply").onclick=async()=>{
 let cleanData=null, cleanTimer=null, cleanSel=new Set();
 async function loadClean(){
   clearTimeout(cleanTimer);
-  try{ cleanData=await (await fetch("/api/cleanup")).json(); renderClean(); }catch(e){}
+  try{ cleanData=await (await api("/api/cleanup")).json(); renderClean(); }catch(e){}
   if(cleanData?.scanning||cleanData?.busy) cleanTimer=setTimeout(loadClean,2000);
 }
 $("c-rescan").onclick=async()=>{ await post("/api/cleanup/scan"); cleanData&&(cleanData.scanning=true); renderClean(); setTimeout(loadClean,1500); };
@@ -1052,7 +1067,7 @@ let bfData=null, bfTimer=null, bfSel=new Set(), bfOpen=new Set(), bfKey="";
 async function loadBig(){
   clearTimeout(bfTimer);
   const first=!bfData;
-  try{ bfData=await (await fetch("/api/bigfiles")).json(); if(first&&bfData.updated&&$("bf-min").querySelector(`option[value="${bfData.threshold}"]`)) $("bf-min").value=String(bfData.threshold); renderBig(); }catch(e){}
+  try{ bfData=await (await api("/api/bigfiles")).json(); if(first&&bfData.updated&&$("bf-min").querySelector(`option[value="${bfData.threshold}"]`)) $("bf-min").value=String(bfData.threshold); renderBig(); }catch(e){}
   if(bfData?.scanning||bfData?.busy) bfTimer=setTimeout(loadBig,1500);
 }
 $("bf-scan").onclick=async()=>{
@@ -1132,7 +1147,7 @@ async function deleteBig(){
 let gameData=null, benchData=null, benchTimer=null, setData=null, gameSaveT=null;
 async function loadTools(){
   try{
-    [gameData,benchData,setData]=await Promise.all(["/api/gamemode","/api/bench","/api/settings"].map(u=>fetch(u).then(r=>r.json())));
+    [gameData,benchData,setData]=await Promise.all(["/api/gamemode","/api/bench","/api/settings"].map(u=>api(u).then(r=>r.json())));
   }catch(e){ return; }
   renderGame(); renderBench(); renderSettings();
 }
@@ -1171,13 +1186,13 @@ function renderBench(){
   $("b-run").disabled=running;
   $("b-status").innerHTML = running ? `<div class="prog"><i style="width:${({CPU:15,memory:45,disk:65,network:90})[st.step]||10}%"></i></div><span class="sub">Running: ${esc(st.step)}… don't use the PC for a few seconds.</span>`
     : st&&st.state==="error" ? `<div class="alert">${esc(st.msg)}</div>` : "";
-  if(running) benchTimer=setTimeout(async()=>{ benchData=await (await fetch("/api/bench")).json(); renderBench(); },1500);
+  if(running) benchTimer=setTimeout(async()=>{ benchData=await (await api("/api/bench")).json(); renderBench(); },1500);
   if(!res.length){ $("b-compare").innerHTML=`<div class="sub">No saved benchmarks.</div>`; return; }
   if(!res.some(r=>r.id===benchB)) benchB=res[0].id;
   if(!res.some(r=>r.id===benchA)||benchA===benchB) benchA=(res.find(r=>r.id!==benchB)||{}).id;
   const A=res.find(r=>r.id===benchA), B=res.find(r=>r.id===benchB);
   const get=(r,k)=>{ if(!r) return null; const [g,f]=k.split("."); return r[g]?.[f]??null; };
-  const opt=sel=>res.map(r=>`<option value="${r.id}" ${r.id===sel?"selected":""}>${esc(r.label)} · ${fmtDate(r.ts)}</option>`).join("");
+  const opt=sel=>res.map(r=>`<option value="${esc(r.id)}" ${r.id===sel?"selected":""}>${esc(r.label)} · ${fmtDate(r.ts)}</option>`).join("");
   $("b-compare").innerHTML=`<div class="ctl" style="margin-bottom:8px">${A?`<label>Before <select id="b-a">${opt(benchA)}</select></label>`:""}<label>${A?"After":"Result"} <select id="b-b">${opt(benchB)}</select></label></div>
     <div class="tbl-wrap"><table><thead><tr><th>Metric</th>${A?`<th class="num">Before</th>`:""}<th class="num">${A?"After":"Value"}</th>${A?`<th class="num">Difference</th>`:""}</tr></thead><tbody>
     ${b.metrics.map(m=>{ const a=get(A,m.key), v=get(B,m.key);
@@ -1188,52 +1203,53 @@ function renderBench(){
     <div class="ctl" style="margin-top:8px"><button class="linkbtn" id="b-del">Delete the result “${esc(B.label)}”</button></div>`;
   if($("b-a")) $("b-a").onchange=e=>{ benchA=e.target.value; renderBench(); };
   $("b-b").onchange=e=>{ benchB=e.target.value; renderBench(); };
-  $("b-del").onclick=async()=>{ await post("/api/bench/delete?id="+encodeURIComponent(benchB)); benchB=null; benchData=await (await fetch("/api/bench")).json(); renderBench(); };
+  $("b-del").onclick=async()=>{ await post("/api/bench/delete?id="+encodeURIComponent(benchB)); benchB=null; benchData=await (await api("/api/bench")).json(); renderBench(); };
 }
 $("b-run").onclick=async()=>{
   const r=await post("/api/bench/run",{label:$("b-label").value.trim()});
   if(!r.ok){ toast(r.msg); return; }
-  $("b-label").value=""; benchB=null; benchData=await (await fetch("/api/bench")).json(); renderBench();
+  $("b-label").value=""; benchB=null; benchData=await (await api("/api/bench")).json(); renderBench();
 };
 function renderSettings(){
   const s=setData;
   $("s-auto").classList.toggle("on",!!s.autostart); $("s-auto").setAttribute("aria-pressed",!!s.autostart);
   $("s-info").textContent = (s.tray?"The notification area icon is on. ":"The monitor is currently running without an icon: to get one, use “Start Monitor.bat” or automatic startup. ")+(s.autostart?"Startup command: "+s.command:"");
 }
-$("s-auto").onclick=async()=>{ const r=await post("/api/settings/autostart",{enable:!setData.autostart}); setData.autostart=r.autostart; renderSettings(); toast(r.autostart?"The monitor will start when you sign in to Windows.":"Automatic startup turned off."); };
+$("s-auto").onclick=async()=>{ const r=await post("/api/settings/autostart",{enable:!setData.autostart}); setData.autostart=r.autostart; renderSettings(); toast(r.msg?r.msg:r.autostart?"The monitor will start when you sign in to Windows.":"Automatic startup turned off."); };
 
 // ---------- journal
 const KIND={action:"Change",cleanup:"Cleanup",gamemode:"Game mode",bench:"Benchmark",settings:"Setting",note:"Note"};
 async function loadJournal(){
-  let d; try{ d=await (await fetch("/api/journal")).json(); }catch(e){ return; }
-  const es=d.entries||[];
-  $("j-list").innerHTML = es.length ? es.map(e=>`<div class="jrow ${e.undone?"undone":""}">
+  let d; try{ d=await (await api("/api/journal")).json(); }catch(e){ return; }
+  const es=d.entries||[], warn=(d.error?[d.error]:d.problems||[]).map(p=>`<div class="alert" style="margin:6px 0">${esc(p)}</div>`).join("");
+  $("j-list").innerHTML = warn + (d.error ? "" : es.length ? es.map(e=>`<div class="jrow ${e.undone?"undone":""}">
     <div class="sub">${fmtDate(e.ts)}<br><span class="st ${e.kind==="note"?"info":e.ok?"ok":"bad"}">${esc(KIND[e.kind]||e.kind)}</span></div>
     <div><div class="t">${esc(e.title)}</div>${e.detail&&e.detail!==e.message?`<div class="why">${esc(e.detail)}</div>`:""}
       ${!e.ok?`<div class="why" style="color:var(--bad)">Failed: ${esc(e.message)}</div>`:e.message&&e.message!==e.detail?`<div class="why">${esc(e.message)}</div>`:""}
       ${e.undone?`<div class="why">Undone on ${fmtDate(e.undone)}</div>`:""}</div>
-    <div class="acts">${e.undo&&!e.undone?`<button class="btn" data-u="${e.id}">↶ Undo</button>`:""}${e.kind==="note"?`<button class="linkbtn" data-d="${e.id}">Delete</button>`:""}</div></div>`).join("")
-    : `<div class="sub">The journal is empty: changes made from the Optimization, Cleanup and Tools tabs will appear here.</div>`;
+    <div class="acts">${e.undo&&!e.undone?`<button class="btn" data-u="${esc(e.id)}">↶ Undo</button>`:""}${e.kind==="note"?`<button class="linkbtn" data-d="${esc(e.id)}">Delete</button>`:""}</div></div>`).join("")
+    : `<div class="sub">The journal is empty: changes made from the Optimization, Cleanup and Tools tabs will appear here.</div>`);
   $("j-list").querySelectorAll("[data-u]").forEach(b=>b.onclick=async()=>{
     const e=es.find(x=>x.id===b.dataset.u);
     if(!await modal("Undo the change?", `<p>${esc(e.title)}</p><p class="sub">The previous value will be restored. Administrator permission may be required.</p>`, "Undo the change", "Leave as is")) return;
     toast("Restoring…");
     const r=await post("/api/journal/undo?id="+encodeURIComponent(e.id));
-    toast(r.ok?"Change undone.":(r.msg||"Undo failed.")); loadJournal();
+    toast(r.msg||(r.ok?"Change undone.":"Undo failed.")); loadJournal();
   });
-  $("j-list").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{ await post("/api/journal/delete?id="+encodeURIComponent(b.dataset.d)); loadJournal(); });
+  $("j-list").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{ const r=await post("/api/journal/delete?id="+encodeURIComponent(b.dataset.d)); if(r.msg) toast(r.msg); loadJournal(); });
 }
-$("j-add").onclick=async()=>{ const t=$("j-note").value.trim(); if(!t) return; await post("/api/journal/note",{text:t}); $("j-note").value=""; toast("Note added."); loadJournal(); };
+$("j-add").onclick=async()=>{ const t=$("j-note").value.trim(); if(!t) return; const r=await post("/api/journal/note",{text:t}); if(r.ok) $("j-note").value=""; toast(r.ok?"Note added.":(r.msg||"Note not saved.")); loadJournal(); };
 $("j-note").addEventListener("keydown",e=>{ if(e.key==="Enter") $("j-add").click(); });
 
-setTimeout(()=>fetch("/api/audit").then(r=>r.json()).then(d=>{ auditData=d; renderAudit(); if(d.running) setTimeout(()=>{ if(view!=="audit") fetch("/api/audit").then(r=>r.json()).then(x=>{ auditData=x; renderAudit(); }); },25000); }).catch(()=>{}), 20000);
+setTimeout(()=>api("/api/audit").then(r=>r.json()).then(d=>{ auditData=d; renderAudit(); if(d.running) setTimeout(()=>{ if(view!=="audit") api("/api/audit").then(r=>r.json()).then(x=>{ auditData=x; renderAudit(); }); },25000); }).catch(()=>{}), 20000);
 try{ const v=localStorage.getItem("monitor.view"); if(v&&v!=="proc") setView(v); }catch(e){}
 
 async function tick(){
   if(!paused){
     try{
-      data = await (await fetch("/api/processes")).json();
-      if(data.system && data.system.mem_total){
+      const d = await (await api("/api/processes")).json();
+      if(d.system && d.system.mem_total){
+        data = d;
         renderStats(); render();
         if(selected?.type==="pid"){ const p=data.processes.find(x=>x.pid===selected.pid); if(p) updateRes(p); }
       }

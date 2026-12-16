@@ -9,7 +9,7 @@
 #
 #  Usage:  powershell -ExecutionPolicy Bypass -File crash_analyzer.ps1
 #            [-Mode quick|full] [-Days 90] [-Lang it|en] [-OutDir folder]
-#            [-Json] [-StatusFile file] [-WinDbg ask|install|skip] [-NoOpen] [-NoZip]
+#            [-Json] [-StatusFile file] [-WorkDir folder] [-WinDbg ask|install|skip] [-NoOpen] [-NoZip]
 #  Without -Mode it shows an interactive menu (including the language choice).
 #  Requires administrator rights to read dumps and some logs.
 #  Compatible with Windows PowerShell 5.1 and PowerShell 7.
@@ -21,6 +21,7 @@ param(
   [string]$OutDir = '',
   [switch]$Json,
   [string]$StatusFile = '',
+  [string]$WorkDir = '',  # used by the dashboard: working folder, which also contains status.json
   [ValidateSet('', 'ask', 'install', 'skip')][string]$WinDbg = '',
   [switch]$NoOpen,
   [switch]$NoZip
@@ -30,10 +31,14 @@ $ScriptVersion = '2.0.0'
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
-# A PSModulePath inherited from PowerShell 7 prevents Windows PowerShell 5.1 from loading its own modules (Storage, PnpDevice...)
-if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) {
-  $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -and $_ -notmatch '\\PowerShell\\7|\\Documents\\PowerShell\\' }) -join ';'
-}
+# Only folders that need administrator rights to be changed: by default PowerShell loads commands from the user's Documents
+# folder first, and programs from the user's PATH. It also drops the PowerShell 7 modules, which break Windows PowerShell 5.1.
+$SysDir = [Environment]::SystemDirectory
+$WinRoot = [IO.Path]::GetDirectoryName($SysDir)
+$ProgDir = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+$env:SystemRoot = $WinRoot; $env:windir = $WinRoot
+$env:PSModulePath = "$PSHOME\Modules;$SysDir\WindowsPowerShell\v1.0\Modules"
+$env:Path = "$SysDir;$WinRoot;$SysDir\Wbem;$SysDir\WindowsPowerShell\v1.0;$ProgDir\NVIDIA Corporation\NVSMI"
 try { [Threading.Thread]::CurrentThread.CurrentCulture = 'en-US' } catch {}
 
 # ---------------------------------------------------------------- parameters (also from environment variables)
@@ -95,6 +100,84 @@ if (-not $OutDir) {
   if (-not $desk -or -not (Test-Path $desk)) { $desk = $env:PUBLIC }
   $OutDir = Join-Path $desk "Crash-Report-$env:COMPUTERNAME-$stamp"
 }
+
+# With administrator rights the report is created in a folder that no other program can change, then copied to its
+# destination with the rights of the user: a link placed in a user folder cannot redirect what this script writes.
+$FinalDir = $OutDir
+$WorkBase = Join-Path $ProgDir 'PC-control-work'
+$AsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($WorkDir) { $StatusFile = Join-Path $WorkDir 'status.json' }
+elseif ($AsAdmin) { $WorkDir = Join-Path $WorkBase ([Guid]::NewGuid().ToString('N')) }
+if ($WorkDir) {
+  if ($AsAdmin) {
+    if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($WorkDir)) -ne $WorkBase) { Write-Host "WorkDir: $WorkBase"; exit 2 }
+    # leftovers of interrupted runs
+    Get-ChildItem -LiteralPath $WorkBase -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'symbols' -and $_.CreationTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)')
+    if ($PSVersionTable.PSVersion.Major -ge 6) { [void][IO.FileSystemAclExtensions]::CreateDirectory($acl, $WorkDir) } else { [void][IO.Directory]::CreateDirectory($WorkDir, $acl) }
+  }
+  $env:TEMP = Join-Path $WorkDir 'tmp'; $env:TMP = $env:TEMP; $env:LIB = $null
+  New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+  $OutDir = Join-Path $WorkDir (Split-Path $FinalDir -Leaf)
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+public static class DesktopUser {
+  [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool ImpersonateLoggedOnUser(IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool RevertToSelf();
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int cls, IntPtr buffer, int size, out int needed);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertSidToStringSidW(IntPtr sid, out string text);
+  static IntPtr Token() { // File Explorer runs as the user of the desktop, without administrator rights
+    uint pid; IntPtr token;
+    GetWindowThreadProcessId(GetShellWindow(), out pid);
+    IntPtr process = pid == 0 ? IntPtr.Zero : OpenProcess(0x1000, false, pid);
+    if (process == IntPtr.Zero) throw new InvalidOperationException("File Explorer is not running");
+    try { if (!OpenProcessToken(process, 0xA, out token)) throw new Win32Exception(); } finally { CloseHandle(process); }
+    return token;
+  }
+  public static string Sid() {
+    IntPtr token = Token(), buffer = Marshal.AllocHGlobal(256);
+    try {
+      int n; string sid;
+      if (!GetTokenInformation(token, 1, buffer, 256, out n) || !ConvertSidToStringSidW(Marshal.ReadIntPtr(buffer), out sid)) throw new Win32Exception();
+      return sid;
+    } finally { Marshal.FreeHGlobal(buffer); CloseHandle(token); }
+  }
+  public static void Copy(string folder, string target, string zip, string targetZip, string last) {
+    IntPtr token = Token();
+    try {
+      if (!ImpersonateLoggedOnUser(token)) throw new Win32Exception();
+      try {
+        Tree(folder, target, last);
+        if (!string.IsNullOrEmpty(zip)) File.Copy(zip, targetZip, true);
+        string end = Path.Combine(folder, last);
+        if (File.Exists(end)) File.Copy(end, Path.Combine(target, last), true);
+      } finally { if (!RevertToSelf()) Environment.FailFast("RevertToSelf"); }
+    } finally { CloseHandle(token); }
+  }
+  static void Tree(string from, string to, string except) {
+    Directory.CreateDirectory(to);
+    foreach (string f in Directory.GetFiles(from)) if (except == null || Path.GetFileName(f) != except) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
+    foreach (string d in Directory.GetDirectories(from)) Tree(d, Path.Combine(to, Path.GetFileName(d)), null);
+  }
+}
+'@
+  if ($AsAdmin) {
+    try {
+      $acl = Get-Acl -LiteralPath $WorkDir
+      $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier ([DesktopUser]::Sid())), 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+      Set-Acl -LiteralPath $WorkDir -AclObject $acl
+    } catch { Write-Host "  $_" -ForegroundColor Yellow }
+  }
+}
 $RawDir = Join-Path $OutDir 'data'
 New-Item -ItemType Directory -Force -Path $RawDir | Out-Null
 
@@ -118,12 +201,21 @@ $SevLabel = @{ HIGH = (L 'HIGH' 'ALTA'); MEDIUM = (L 'MEDIUM' 'MEDIA'); INFO = '
 
 Set-Status 'running' (L 'Starting' 'Avvio')
 Write-Host ''
-Write-Host ((L '  Mode: {0} - last {1} days - report folder: {2}' '  Modalità: {0} - ultimi {1} giorni - cartella del report: {2}') -f $(if ($Full) { L 'full' 'completa' } else { L 'quick' 'rapida' }), $Days, $OutDir)
+Write-Host ((L '  Mode: {0} - last {1} days - report folder: {2}' '  Modalità: {0} - ultimi {1} giorni - cartella del report: {2}') -f $(if ($Full) { L 'full' 'completa' } else { L 'quick' 'rapida' }), $Days, $FinalDir)
 
 try {
 # ---------------------------------------------------------------- helpers
+$EventReadErrors = @{}  # log name -> error: an unreadable log must not look like a log without events
 function Get-Events([hashtable]$f, [int]$max = 5000) {
-  try { @(Get-WinEvent -FilterHashtable $f -MaxEvents $max -ErrorAction Stop) } catch { @() }
+  try { return @(Get-WinEvent -FilterHashtable $f -MaxEvents $max -ErrorAction Stop) } catch { $failure = $_ }
+  if ($failure.FullyQualifiedErrorId -match '^(NoMatchingProvidersFound|LogsAndProvidersDontOverlap),') { return @() }
+  if ($failure.FullyQualifiedErrorId -match '^NoMatchingEventsFound,') {
+    # Without read permission a filtered query also answers "no events": a plain read tells the two cases apart
+    try { $null = Get-WinEvent -LogName $f.LogName -MaxEvents 1 -ErrorAction Stop; return @() } catch { $failure = $_ }
+    if ($failure.FullyQualifiedErrorId -match '^NoMatchingEventsFound,') { return @() }
+  }
+  $EventReadErrors[$f.LogName] = "$failure"
+  @()
 }
 function EvData($e) {
   $h = @{}
@@ -430,6 +522,10 @@ $sysLife = Get-Events @{ LogName = 'System'; Id = 41, 42, 1074, 6005, 6006, 6008
 $appWer  = Get-Events @{ LogName = 'Application'; ProviderName = 'Windows Error Reporting'; Id = 1001; StartTime = $since } 3000
 $appErr  = Get-Events @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $since } 3000
 Info ((L 'Events read: system(errors/warnings)={0}, startup/shutdown={1}, WER={2}, app crashes={3}' 'Eventi letti: sistema (errori/avvisi)={0}, avvio/arresto={1}, WER={2}, crash delle app={3}') -f $sysErr.Count, $sysLife.Count, $appWer.Count, $appErr.Count)
+foreach ($log in @($EventReadErrors.Keys)) {
+  Warn ((L 'Event log "{0}" not read: {1}' 'Registro eventi "{0}" non letto: {1}') -f $log, $EventReadErrors[$log])
+  Add-Finding 'HIGH' ((L 'The "{0}" event log could not be read' 'Il registro eventi "{0}" non è stato letto') -f $log) ((L 'Error: {0}. The events of this log are missing or incomplete: a count of zero does not mean there were no problems.' 'Errore: {0}. Gli eventi di questo registro mancano o sono incompleti: un conteggio a zero non significa che non ci siano stati problemi.') -f $EventReadErrors[$log]) (L 'Run the analysis again as administrator and check that the "Windows Event Log" service is running.' 'Ripeti l''analisi come amministratore e controlla che il servizio "Registro eventi di Windows" sia in esecuzione.')
+}
 
 $kp41 = @($sysLife | Where-Object { $_.Id -eq 41 -and $_.ProviderName -eq 'Microsoft-Windows-Kernel-Power' })
 $ev6008 = @($sysLife | Where-Object { $_.Id -eq 6008 })
@@ -793,7 +889,9 @@ if ($Full) {
   if (-not $toAnalyze.Count) { Info (L 'No dumps to analyze.' 'Nessun dump da analizzare.') }
   else {
     $cdb = Find-Cdb
-    if (-not $cdb -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    # winget from its protected package folder, not from the user's one
+    $winget = @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.InstallLocation 'winget.exe' } | Where-Object { Test-Path -LiteralPath $_ }) | Select-Object -First 1
+    if (-not $cdb -and $winget) {
       $doInstall = switch ($WinDbg) {
         'install' { $true }
         'ask' { (Read-Host (L '    WinDbg (free Microsoft debugger) is not installed. Install it now to analyze the dumps? [Y/n]' '    WinDbg (debugger gratuito di Microsoft) non è installato. Installarlo ora per analizzare i dump? [S/n]')) -notmatch '^[nN]' }
@@ -801,21 +899,26 @@ if ($Full) {
       }
       if ($doInstall) {
         Info (L 'Installing WinDbg with winget...' 'Installazione di WinDbg con winget...')
-        winget install --id Microsoft.WinDbg -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
+        & $winget install --id Microsoft.WinDbg -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
         $cdb = Find-Cdb
       }
     }
     if (-not $cdb) { Warn (L 'WinDbg not available: detailed dump analysis skipped (the dumps are still included in the report).' "WinDbg non disponibile: analisi dettagliata dei dump saltata (i dump sono comunque inclusi nel report).") }
     else {
       Info "Debugger: $cdb"
-      $symDir = Join-Path $env:SystemDrive 'symbols'
+      $symDir = if ($AsAdmin) { Join-Path $WorkBase 'symbols' } else { Join-Path $env:SystemDrive 'symbols' }
       $symPath = "srv*$symDir*https://msdl.microsoft.com/download/symbols"
+      if ($WorkDir) {
+        # The debugger also loads extensions from the user's profile, where any program can put one
+        $env:LOCALAPPDATA = $env:TEMP; $env:APPDATA = $env:TEMP; $env:USERPROFILE = $env:TEMP
+        Get-ChildItem env: | Where-Object { $_.Name -match '^(_NT_|DBG)' } | ForEach-Object { Remove-Item -LiteralPath "env:$($_.Name)" }
+      }
       foreach ($f in $toAnalyze) {
         $log = Join-Path $OutDir ("windbg-analysis-{0}.txt" -f [IO.Path]::GetFileNameWithoutExtension($f.Name))
         Info ((L 'Analyzing {0} (may take a few minutes: downloading symbols)...' 'Analisi di {0} (può richiedere qualche minuto: download dei simboli)...') -f $f.Name)
         Set-Status 'running' ((L 'WinDbg: analyzing {0}' 'WinDbg: analisi di {0}') -f $f.Name)
         try {
-          $pr = Start-Process -FilePath $cdb -ArgumentList @('-z', "`"$($f.FullName)`"", '-y', "`"$symPath`"", '-c', '"!analyze -v; q"') -RedirectStandardOutput $log -NoNewWindow -PassThru
+          $pr = Start-Process -FilePath $cdb -ArgumentList @('-z', "`"$($f.FullName)`"", '-y', "`"$symPath`"", '-c', '"!analyze -v; q"') -RedirectStandardOutput $log -WorkingDirectory $OutDir -NoNewWindow -PassThru
           if (-not $pr.WaitForExit(600000)) { $pr.Kill(); Warn (L 'Timeout (10 minutes), analysis aborted.' 'Tempo scaduto (10 minuti), analisi interrotta.') }
           $txt = Get-Content $log -Raw -ErrorAction SilentlyContinue
           function Grab($k) { if ($txt -match "(?m)^$k\s*:\s*(.+)$") { $matches[1].Trim() } else { '' } }
@@ -840,7 +943,7 @@ if ($Full) {
 
   # ---- chkdsk
   Step ((L 'Checking the {0} file system (read-only chkdsk)' 'Controllo del file system di {0} (chkdsk in sola lettura)') -f $env:SystemDrive)
-  $out = Clean-Lines (cmd /c "chkdsk $env:SystemDrive 2>&1")
+  $out = Clean-Lines (& "$SysDir\cmd.exe" /c "$SysDir\chkdsk.exe $env:SystemDrive 2>&1")
   $rc = $LASTEXITCODE
   $out | Out-File (Join-Path $RawDir 'chkdsk.txt') -Encoding UTF8
   $Tests[(L 'chkdsk (read-only)' 'chkdsk (sola lettura)')] = $(if ($rc -eq 0) { L 'OK - no errors' 'OK - nessun errore' } else { (L 'ERRORS FOUND (exit code {0}) - see data\chkdsk.txt' 'ERRORI TROVATI (codice {0}) - vedi data\chkdsk.txt') -f $rc })
@@ -930,7 +1033,7 @@ public static class CrashTests {
   } catch { $Tests[(L 'RAM test' 'Test della RAM')] = "$(L 'not run' 'non eseguito'): $_" }
 
   Step ((L 'Disk write/read-back test on {0}' 'Test di scrittura e rilettura del disco {0}') -f $env:SystemDrive)
-  $tf = Join-Path $env:SystemDrive 'crashtest-tmp.bin'
+  $tf = Join-Path $(if ($WorkDir) { $WorkDir } else { $env:SystemDrive }) 'crashtest-tmp.bin'
   $freeGB = (Get-Volume -DriveLetter $env:SystemDrive[0] -ErrorAction SilentlyContinue).SizeRemaining / 1GB
   if ($freeGB -gt 20) {
     try {
@@ -946,7 +1049,7 @@ public static class CrashTests {
 
 # ---------------------------------------------------------------- 9. verdict
 Step (L 'Generating the report' 'Creazione del report')
-if (-not $Kp41Rows.Count -and -not $BsodRows.Count) {
+if (-not $Kp41Rows.Count -and -not $BsodRows.Count -and -not $EventReadErrors['System']) {
   Add-Finding 'INFO' ((L 'No unexpected shutdowns logged in the last {0} days' 'Nessuno spegnimento imprevisto registrato negli ultimi {0} giorni') -f $Days) (L 'Windows did not record any crash or sudden shutdown in this period.' 'Windows non ha registrato crash o spegnimenti improvvisi in questo periodo.') (L 'If the problem exists, it may be sleep/hibernation, a monitor turning off (PC still on) or older events: run again with a longer period.' 'Se il problema esiste, può trattarsi di sospensione/ibernazione, di un monitor che si spegne (col PC acceso) o di eventi più vecchi: ripeti con un periodo più lungo.') '' 'PC turns off but no Kernel-Power 41 event'
 }
 $sevOrder = @{ HIGH = 0; MEDIUM = 1; INFO = 2 }
@@ -958,6 +1061,7 @@ $Main = if ($nHard -gt $nBsod -and $nHard -ge 1) { L 'The PC turns off instantly
   elseif ($pcieWhea.Count -and $CatCount.gpu) { L 'PCIe errors together with graphics driver problems: the graphics card link (seating, power cable, riser, slot, PCIe generation) is the main suspect.' 'Errori PCIe insieme a problemi del driver video: il collegamento della scheda video (inserimento, cavo di alimentazione, riser, slot, generazione PCIe) è il sospettato principale.' }
   elseif ($BsodRows.Count) { (L 'A single blue screen, category: {0}. One isolated BSOD is not necessarily a recurring problem.' 'Una sola schermata blu, categoria: {0}. Una BSOD isolata non indica per forza un problema ricorrente.') -f $CatName[$BsodRows[0].Category] }
   elseif ($nBtn) { L 'PC freezes resolved by holding the power button: likely graphics driver, unstable RAM or overheating.' 'Blocchi del PC risolti tenendo premuto il tasto di accensione: probabili driver video, RAM instabile o surriscaldamento.' }
+  elseif ($EventReadErrors['System']) { L 'The System event log could not be read: this report cannot tell whether there were crashes or shutdowns.' 'Il registro eventi Sistema non è stato letto: questo report non può dire se ci sono stati crash o spegnimenti.' }
   elseif ($CatCount.gpu) { L 'No crashes, but graphics driver problems: see the graphics findings.' 'Nessun crash, ma problemi del driver video: vedi i risultati sulla grafica.' }
   else { L 'No obvious cause in the logs: see the findings below.' 'Nessuna causa evidente nei registri: vedi i risultati qui sotto.' }
 
@@ -1170,7 +1274,7 @@ if ($Json) {
     kpis = @($kpis | ForEach-Object { [ordered]@{ cat = $_[0]; count = [int]$_[1]; label = $_[2]; color = $Cats[$_[0]][1] } })
     gpuLinks = (RowsOut $GpuLinks); whea = (RowsOut $WheaRows); system = $SysInfo; config = $ConfRows; tests = $Tests
     disks = (RowsOut $DiskRows); dumpFiles = (RowsOut $DumpRows); windbg = (RowsOut $Analyses)
-    paths = [ordered]@{ dir = $OutDir; html = $htmlPath; txt = $txtPath; zip = $zip }
+    paths = [ordered]@{ dir = $FinalDir; html = (Join-Path $FinalDir 'REPORT.html'); txt = (Join-Path $FinalDir 'REPORT.txt'); zip = $(if ($zip) { "$FinalDir.zip" }) }
   }
   foreach ($k in $Cats.Keys) { $out.cats[$k] = [ordered]@{ label = $Cats[$k][0]; color = $Cats[$k][1]; count = $CatCount[$k] } }
   $out.findings = @($Findings | ForEach-Object { [ordered]@{ sev = $_.Sev; title = $_.Title; detail = $_.Detail; action = $_.Action; link = $_.Link; query = $_.Query; url = $(if ($_.Query) { GUrl $_.Query } else { '' }) } })
@@ -1180,6 +1284,14 @@ if ($Json) {
 
 # ZIP
 if ($zip) { try { Compress-Archive -Path (Join-Path $OutDir '*') -DestinationPath $zip -Force -ErrorAction Stop } catch { Warn "$(L 'ZIP not created' 'ZIP non creato'): $_"; $zip = $null } }
+
+if ($WorkDir) {
+  Set-Status 'running' (L 'Copying the report' 'Copia del report')
+  try { [DesktopUser]::Copy($OutDir, $FinalDir, $zip, "$FinalDir.zip", 'report.json') }
+  catch { throw ((L 'The report could not be copied: an administrator finds it in {0} for one day. {1}' 'Impossibile copiare il report: un amministratore lo trova in {0} per un giorno. {1}') -f $OutDir, $_.Exception.GetBaseException().Message) }
+  $OutDir = $FinalDir; $htmlPath = Join-Path $FinalDir 'REPORT.html'; $jsonPath = Join-Path $FinalDir 'report.json'
+  if ($zip) { $zip = "$FinalDir.zip" }
+}
 
 # ---------------------------------------------------------------- on-screen summary
 Write-Host ''
@@ -1197,9 +1309,11 @@ Write-Host ((L '  Duration: {0:N0} seconds' '  Durata: {0:N0} secondi') -f ((Get
 Write-Host "  Report:  $htmlPath"
 if ($zip) { Write-Host "  $(L 'Send this file' 'File da inviare'): $zip" -ForegroundColor Green }
 Set-Status 'done' (L 'Completed' 'Completato') @{ html = $htmlPath; json = $(if ($Json) { $jsonPath } else { '' }); zip = $zip; dir = $OutDir; findings = $Findings.Count }
+if ($WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue }
 if ($Interactive -and -not $NoOpen) {
-  Start-Process $htmlPath
-  if ($zip) { Start-Process explorer.exe "/select,`"$zip`"" }
+  # through File Explorer: the browser must not start with administrator rights
+  Start-Process "$WinRoot\explorer.exe" "`"$htmlPath`""
+  if ($zip) { Start-Process "$WinRoot\explorer.exe" "/select,`"$zip`"" }
 }
 }
 catch {

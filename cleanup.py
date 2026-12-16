@@ -16,11 +16,82 @@ import psutil
 
 import journal
 import runner
+from winsafe import CREATE_NO_WINDOW, WINDIR, as_user, is_admin, is_link, open_folder
 
-CREATE_NO_WINDOW = 0x08000000
+PS_REMOVE_TREE = r"""
+# Deletes by handle: each object is opened without following links, its real position is checked and that very object is
+# deleted. Replacing a folder with a link in the meantime therefore has no effect. Links are removed, never their targets.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class SafeTree {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int cls, IntPtr buffer, uint size);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(SafeFileHandle h, int cls, byte[] buffer, uint size);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder path, uint size, uint flags);
+  [DllImport("ntdll.dll")] static extern int RtlAdjustPrivilege(int privilege, bool enable, bool thread, out bool previous);
+  const int Size = 65536;
+  static SafeFileHandle Open(string path, uint access) { return CreateFileW(path, access, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero); } // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+  static bool IsAt(SafeFileHandle h, string path) {
+    StringBuilder real = new StringBuilder(33000);
+    uint n = GetFinalPathNameByHandleW(h, real, 33000, 0);
+    return n > 0 && n < 33000 && string.Equals(real.ToString(), path, StringComparison.OrdinalIgnoreCase);
+  }
+  static List<string> Names(string path) {
+    List<string> names = new List<string>();
+    IntPtr buffer = Marshal.AllocHGlobal(Size);
+    try {
+      using (SafeFileHandle h = Open(path, 0x100001)) {
+        if (h.IsInvalid || !IsAt(h, path)) return names;
+        for (int cls = 15; GetFileInformationByHandleEx(h, cls, buffer, Size); cls = 14) { // FileFullDirectoryRestartInfo, then FileFullDirectoryInfo
+          for (int at = 0; ; ) {
+            string name = Marshal.PtrToStringUni(new IntPtr(buffer.ToInt64() + at + 68), Marshal.ReadInt32(buffer, at + 60) / 2);
+            if (name != "." && name != "..") names.Add(name);
+            int next = Marshal.ReadInt32(buffer, at);
+            if (next == 0) break;
+            at += next;
+          }
+        }
+      }
+    } finally { Marshal.FreeHGlobal(buffer); }
+    return names;
+  }
+  static bool Delete(string path) {
+    using (SafeFileHandle h = Open(path, 0x110080)) { // DELETE | SYNCHRONIZE | FILE_READ_ATTRIBUTES
+      if (h.IsInvalid || !IsAt(h, path)) return false;
+      int attributes;
+      if (!Attributes(h, out attributes)) return false;
+      if ((attributes & 0x410) == 0x10) foreach (string name in Names(path)) Delete(path + "\\" + name);
+      if (!IsAt(h, path)) return false;
+      return SetFileInformationByHandle(h, 21, BitConverter.GetBytes(0x13), 4) || SetFileInformationByHandle(h, 4, new byte[] { 1 }, 1);
+    }
+  }
+  static bool Attributes(SafeFileHandle h, out int attributes) {
+    IntPtr buffer = Marshal.AllocHGlobal(8);
+    try { bool ok = GetFileInformationByHandleEx(h, 9, buffer, 8); attributes = ok ? Marshal.ReadInt32(buffer) : 0; return ok; }
+    finally { Marshal.FreeHGlobal(buffer); }
+  }
+  static string Long(string path) { return path.StartsWith(@"\\") ? path : @"\\?\" + path; }
+  public static bool Remove(string path) { return Delete(Long(path)); }
+  // True if the path is a link or goes through one
+  public static bool IsLink(string path) {
+    using (SafeFileHandle h = Open(Long(path), 0x80)) {
+      int attributes;
+      return !h.IsInvalid && (!IsAt(h, Long(path)) || (Attributes(h, out attributes) && (attributes & 0x400) != 0));
+    }
+  }
+  // Administrators can then delete protected files without changing their owner and permissions
+  public static void UsePrivileges() { bool b; RtlAdjustPrivilege(17, true, false, out b); RtlAdjustPrivilege(18, true, false, out b); }
+}
+'@
+function Test-Link($p) { [SafeTree]::IsLink($p) }
+function Remove-Tree($p) { [void][SafeTree]::Remove($p) }
+"""
 LOCAL = os.environ.get("LOCALAPPDATA", "")
 ROAMING = os.environ.get("APPDATA", "")
-WINDIR = os.environ.get("SystemRoot", r"C:\Windows")
 PROGRAMDATA = os.environ.get("ProgramData", r"C:\ProgramData")
 HOME = os.path.expanduser("~")
 
@@ -44,18 +115,18 @@ TARGETS = [
     {"id": "temp", "group": "Windows", "title": "User temporary files", "paths": [os.environ.get("TEMP", "")],
      "clean": "files", "age": 86400, "note": "Only files older than one day: those in use by open programs are left alone.", "rec": True},
     {"id": "wintemp", "group": "Windows", "title": "Windows temporary files", "paths": [os.path.join(WINDIR, "Temp")],
-     "clean": "ps", "admin": True, "ps": "Get-ChildItem -LiteralPath \"$env:SystemRoot\\Temp\" -Force | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue",
+     "clean": "ps", "admin": True, "ps": "Get-ChildItem -LiteralPath \"$env:SystemRoot\\Temp\" -Force | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | ForEach-Object { Remove-Tree $_.FullName }",
      "note": "Only files older than one day.", "rec": True},
     {"id": "crashdumps", "group": "Windows", "title": "Program crash dumps", "paths": [os.path.join(LOCAL, "CrashDumps")],
      "clean": "files", "age": 0, "note": "Only developers need them, to understand a crash that already happened.", "rec": True},
     {"id": "wer", "group": "Windows", "title": "Windows error reports", "paths": [os.path.join(PROGRAMDATA, r"Microsoft\Windows\WER\ReportArchive"), os.path.join(PROGRAMDATA, r"Microsoft\Windows\WER\ReportQueue")],
-     "clean": "ps", "admin": True, "ps": "foreach ($d in \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\", \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\") { Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }",
+     "clean": "ps", "admin": True, "ps": "foreach ($d in \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\", \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\") { if ((Test-Path -LiteralPath $d) -and -not (Test-Link $d)) { Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-Tree $_.FullName } } }",
      "note": "Reports already sent to Microsoft or queued to be sent.", "rec": True},
     {"id": "minidump", "group": "Windows", "title": "Blue screen dumps", "paths": [os.path.join(WINDIR, "Minidump"), os.path.join(WINDIR, "MEMORY.DMP")],
      "clean": "ps", "admin": True, "ps": "Get-ChildItem -LiteralPath \"$env:SystemRoot\\Minidump\" -Filter *.dmp -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath \"$env:SystemRoot\\MEMORY.DMP\" -Force -ErrorAction SilentlyContinue",
      "note": "Crash Analyzer uses them to work out which driver causes the blue screens: delete them only after running an analysis.", "rec": False},
     {"id": "wudownload", "group": "Windows", "title": "Windows Update downloads already installed", "paths": [os.path.join(WINDIR, r"SoftwareDistribution\Download")],
-     "clean": "ps", "admin": True, "ps": "Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue; Get-ChildItem -LiteralPath \"$env:SystemRoot\\SoftwareDistribution\\Download\" -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Start-Service wuauserv, bits -ErrorAction SilentlyContinue",
+     "clean": "ps", "admin": True, "ps": "Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue; Get-ChildItem -LiteralPath \"$env:SystemRoot\\SoftwareDistribution\\Download\" -Force | ForEach-Object { Remove-Tree $_.FullName }; Start-Service wuauserv, bits -ErrorAction SilentlyContinue",
      "note": "Windows downloads them again if needed. Do not do this while an update is in progress.", "rec": False},
     {"id": "dism", "group": "Windows", "title": "Superseded Windows components (DISM)", "paths": [], "sizeless": True,
      "clean": "ps", "admin": True, "ps": "Dism.exe /Online /Cleanup-Image /StartComponentCleanup /Quiet | Out-Null",
@@ -89,6 +160,9 @@ TARGETS = [
     {"id": "downloads", "group": "Review only", "title": "Downloads folder", "paths": [os.path.join(HOME, "Downloads")], "clean": "open",
      "note": "It contains your own files: the monitor does not empty it. Open it and delete by hand what you do not need.", "rec": False},
 ]
+
+
+NOT_ELEVATED = ("cmd", "docker")  # cleanups not done with administrator rights, see _clean_one
 
 
 def _is_link(path):
@@ -183,11 +257,14 @@ class Cleaner:
         with self.lock:
             sizes = dict(self.sizes)
             out = []
+            admin = is_admin()
             for t in TARGETS:
                 if t["id"] not in sizes:
                     continue
+                blocked = admin and t["clean"] in NOT_ELEVATED
                 out.append({"id": t["id"], "group": t["group"], "title": t["title"], "size": sizes[t["id"]], "admin": bool(t.get("admin")),
-                            "note": t.get("note", ""), "recommended": t.get("rec", False), "close": t.get("close", []),
+                            "note": "Not available while the monitor runs as administrator." if blocked else t.get("note", ""),
+                            "recommended": t.get("rec", False) and not blocked, "close": t.get("close", []),
                             "open": t["clean"] == "open", "paths": [p for p in t["paths"] if p], "nototal": bool(t.get("nototal"))})
             return {"items": out, "updated": self.updated, "scanning": self.scanning, "busy": self.busy,
                     "total": sum(i["size"] or 0 for i in out if not i["open"] and not i["nototal"])}
@@ -196,21 +273,25 @@ class Cleaner:
 
     def _clean_one(self, t):
         kind = t["clean"]
+        if kind in NOT_ELEVATED and is_admin():
+            raise RuntimeError("not available while the monitor runs as administrator: this tool is in a folder that any program "
+                               "can change. Start the monitor normally and try again")
         if kind == "files":
-            cutoff = time.time() - t.get("age", 0)
-            for p in t["paths"]:
-                if not p or not os.path.isdir(p):
-                    continue
-                for entry in os.scandir(p):
-                    try:
-                        if t.get("age") and entry.stat(follow_symlinks=False).st_mtime > cutoff:
-                            continue
-                        if entry.is_dir(follow_symlinks=False):
-                            shutil.rmtree(entry.path, ignore_errors=True)
-                        else:
-                            os.remove(entry.path)
-                    except OSError:
-                        pass  # file in use: it stays
+            with as_user():
+                cutoff = time.time() - t.get("age", 0)
+                for p in t["paths"]:
+                    if not p or not os.path.isdir(p) or is_link(p):
+                        continue
+                    for entry in os.scandir(p):
+                        try:
+                            if t.get("age") and entry.stat(follow_symlinks=False).st_mtime > cutoff:
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                shutil.rmtree(entry.path, ignore_errors=True)
+                            else:
+                                os.remove(entry.path)
+                        except OSError:
+                            pass  # file in use: it stays
             return ""
         if kind == "cmd":
             cmd = list(t["cmd"])
@@ -262,7 +343,7 @@ class Cleaner:
                 except Exception as e:
                     results[t["id"]] = (False, str(e))
             if ps_items:
-                body = []
+                body = [PS_REMOVE_TREE]
                 for i, t in enumerate(ps_items):
                     code = t["ps"] if t["clean"] == "ps" else _VHD_PS
                     body.append(f"try {{ {code}; $Results['t{i}'] = 'ok' }} catch {{ $Results['t{i}'] = \"$_\" }}")
@@ -293,7 +374,7 @@ class Cleaner:
     def open_folder(self, tid):
         t = next((t for t in TARGETS if t["id"] == tid), None)
         if t and t["paths"] and os.path.isdir(t["paths"][0]):
-            os.startfile(t["paths"][0])
+            open_folder(t["paths"][0])
             return True
         return False
 
@@ -304,7 +385,7 @@ Get-Process 'Docker Desktop', 'com.docker.backend', 'com.docker.build' -ErrorAct
 Start-Sleep 3; wsl.exe --shutdown; Start-Sleep 5
 $v = $In.vhd
 if (Get-Command Optimize-VHD -ErrorAction SilentlyContinue) { Optimize-VHD -Path $v -Mode Full }
-else { $s = Join-Path $env:TEMP 'mp-compact.txt'; "select vdisk file=`"$v`"`nattach vdisk readonly`ncompact vdisk`ndetach vdisk" | Set-Content $s -Encoding ASCII; diskpart /s $s | Out-Null; Remove-Item $s -Force }
+else { "select vdisk file=`"$v`"`nattach vdisk readonly`ncompact vdisk`ndetach vdisk" | diskpart.exe | Out-Null }
 """
 
 cleaner = Cleaner()

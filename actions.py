@@ -4,10 +4,14 @@ records everything in the journal and knows how to go back (Undo from the Journa
 Actions that touch HKLM, services, network adapters or the firewall require administrator rights:
 several actions together go through a single UAC prompt.
 """
+import ipaddress
+import json
 import os
+import re
 
 import journal
 import runner
+from winsafe import as_user, open_as_user, system_exe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -22,6 +26,12 @@ function SetHex($k, $n, $hex) {
   if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k -Force | Out-Null }
   if (-not $hex) { Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue }
   else { $b = [byte[]]@(for ($j = 0; $j -lt $hex.Length; $j += 2) { [Convert]::ToByte($hex.Substring($j, 2), 16) }); Set-ItemProperty -LiteralPath $k -Name $n -Value $b -Type Binary }
+}
+function Confirm-Risk($what) {
+  # Shown by the elevated script itself: the Journal is a file, its title could hide what the undo really does
+  Add-Type -AssemblyName System.Windows.Forms
+  $text = "PC-control is about to $what. This lowers the protection of this PC.`n`nContinue only if you asked for exactly this."
+  if ([Windows.Forms.MessageBox]::Show($text, 'PC-control', 'YesNo', 'Warning', 'Button2', 'DefaultDesktopOnly') -ne 'Yes') { throw 'Cancelled: nothing was changed.' }
 }
 function RegGet($p, $n) { try { $v = (Get-ItemProperty -LiteralPath $p -Name $n -ErrorAction Stop).$n; [ordered]@{ exists = $true; value = $v } } catch { [ordered]@{ exists = $false; value = $null } } }
 function RegSet($p, $n, $type, $v) { if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -Force | Out-Null }; New-ItemProperty -LiteralPath $p -Name $n -PropertyType $type -Value $v -Force | Out-Null }
@@ -57,6 +67,10 @@ foreach ($i in @($P.items)) { $g = RegGet $i.path $i.name; $b += [ordered]@{ pat
 $r.before = $b
 """,
     "reg.restore": r"""
+foreach ($i in @($P.items)) {
+  if ($i.name -eq 'EnableLUA' -and "$($i.value)" -ne '1') { Confirm-Risk 'turn off UAC, the Windows permission prompt' }
+  if ($i.name -eq 'fDenyTSConnections' -and "$($i.value)" -ne '1') { Confirm-Risk 'allow Remote Desktop connections' }
+}
 foreach ($i in @($P.items)) { if ($i.exists) { RegSet $i.path $i.name $i.type $i.value } else { Remove-ItemProperty -LiteralPath $i.path -Name $i.name -ErrorAction SilentlyContinue } }
 """,
     "startup.toggle": r"""
@@ -106,18 +120,21 @@ Clear-DnsClientCache; $r.before = $b
 $r.before = @($P.profiles); Set-NetFirewallProfile -Profile @($P.profiles) -Enabled True
 """,
     "fw.restore": r"""
+Confirm-Risk "turn off the Windows firewall ($($P.profiles -join ', '))"
 Set-NetFirewallProfile -Profile @($P.profiles) -Enabled False
 """,
     "defender.rt": r"""
 Set-MpPreference -DisableRealtimeMonitoring $false
 """,
     "defender.rt.off": r"""
+Confirm-Risk 'turn off the real-time protection of Microsoft Defender'
 Set-MpPreference -DisableRealtimeMonitoring $true
 """,
     "smb1.off": r"""
 Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart | Out-Null
 """,
     "smb1.on": r"""
+Confirm-Risk 'turn on SMB1, an old and insecure file sharing protocol'
 Enable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -All -NoRestart | Out-Null
 """,
 }
@@ -136,6 +153,9 @@ TITLES = {
     "defender.rt": "Defender real-time protection turned back on",
     "smb1.off": "SMB1 turned off",
     "wsl.config": "Created .wslconfig",
+    "power.restore": "Previous power plan", "reg.restore": "Previous value of", "startup.restore": "Previous state of startup entries",
+    "nic.restore": "Previous power saving of the network adapter", "fw.restore": "Firewall turned OFF",
+    "defender.rt.off": "Defender real-time protection turned OFF", "smb1.on": "SMB1 turned ON", "wsl.restore": "Previous .wslconfig",
 }
 
 
@@ -186,9 +206,135 @@ def describe(aid, params):
         return f"{'Enabled' if params.get('enable') else 'Disabled'} at startup: {params.get('name')}"
     if aid == "svc.start":
         return f"Service {params.get('name')}: startup type {params.get('start')}"
+    if aid == "reg.restore":
+        return t + " " + ", ".join(f"{i.get('path')}\\{i.get('name')} = {i.get('value') if i.get('exists') else '(not set)'}" for i in params.get("items") or [])
+    if aid == "startup.restore":
+        return f"{t}: " + ", ".join(str(i.get("name")) for i in params.get("items") or [])
     if aid == "nic.power":
         return f"{t}: {params.get('name')}"
     return t
+
+
+# ---------------------------------------------------------------- allowed values
+# Closed lists: whatever asks for an action (the page, the PC check-up, an entry of the Journal, which is a file the
+# user's programs can edit), only these settings can be touched, with or without administrator rights.
+
+_CDM = r"HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"
+REG_ALLOWED = {(p.lower(), n.lower()) for p, n in [
+    (r"HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled"),
+    (r"HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl", "CrashDumpEnabled"),
+    (r"HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections"),
+    (r"HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection", "AllowTelemetry"),
+    (r"HKLM:\SOFTWARE\Policies\Microsoft\Windows\System", "PublishUserActivities"),
+    (r"HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "EnableLUA"),
+    (r"HKCU:\Software\Microsoft\GameBar", "AutoGameModeEnabled"),
+    (r"HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo", "Enabled"),
+    (r"HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled"),
+    (_CDM, "SilentInstalledAppsEnabled"), (_CDM, "SubscribedContent-338388Enabled"),
+    (_CDM, "SubscribedContent-338393Enabled"), (_CDM, "SubscribedContent-338389Enabled"),
+    (r"HKCU:\SOFTWARE\Microsoft\Input\TIPC", "Enabled"),
+    (r"HKCU:\SOFTWARE\Microsoft\Siuf\Rules", "NumberOfSIUFInPeriod"),
+]}
+POWER_ALLOWED = {("SUB_SLEEP", "STANDBYIDLE"), ("SUB_SLEEP", "HIBERNATEIDLE"), ("SUB_SLEEP", "HYBRIDSLEEP"), ("SUB_DISK", "DISKIDLE"),
+                 ("SUB_PCIEXPRESS", "ASPM"), ("2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226"),
+                 ("19cbb8fa-5279-450e-9fac-8a3d5fedd0c1", "12bbebe6-58d6-4636-95bb-3217ef867c1a")}
+SERVICES_ALLOWED = {"SysMain", "WSearch"}
+_GUID = r"\{?[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}?"
+_DOH_KEY = re.compile(r"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\" + _GUID
+                      + r"\\DohInterfaceSettings\\Doh\\([0-9a-fA-F.:]+)", re.I)
+
+
+def _need(condition):
+    if not condition:
+        raise ValueError
+
+
+def _matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def _number(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2 ** 64
+
+
+def _plain_name(value):
+    """PowerShell treats these characters as wildcards: a name with them could match other items."""
+    return isinstance(value, str) and 0 < len(value) <= 260 and not re.search(r"[*?\[\]`\x00-\x1f]", value)
+
+
+def _list(params, key="items"):
+    items = params.get(key)
+    _need(isinstance(items, list) and 0 < len(items) <= 500)
+    return items
+
+
+def _check_startup(i):
+    _need(i.get("scope") in ("HKCU", "HKLM", "HKLM32") and _plain_name(i.get("name")))
+
+
+def _check_nic(p):
+    _need(_plain_name(p.get("name")) and _plain_name(p.get("pnp")))
+    _need(not p.get("classKey") or _matches(r"\d{4}", p["classKey"]))
+
+
+def _validate(aid, p):
+    """Raises ValueError (or a type error) if the parameters go beyond what the PC check-up can propose."""
+    _need(isinstance(p, dict))
+    if aid == "power.restore":
+        _need(_matches(_GUID, p.get("scheme")) and (not p.get("overlay") or _matches(_GUID, p["overlay"])))
+    elif aid == "power.settings":
+        for i in _list(p):
+            _need((i.get("sub"), i.get("set")) in POWER_ALLOWED and all(i.get(k) is None or _number(i[k]) for k in ("ac", "dc")))
+    elif aid == "reg.set":
+        for i in _list(p):
+            _need((i["path"].lower(), i["name"].lower()) in REG_ALLOWED and i.get("type") == "DWord" and _number(i.get("value")))
+    elif aid == "reg.restore":
+        for i in _list(p):
+            doh = _DOH_KEY.fullmatch(i["path"])
+            if doh:
+                ipaddress.ip_address(doh.group(1))
+                _need(i["name"] == "DohFlags")
+            else:
+                _need((i["path"].lower(), i["name"].lower()) in REG_ALLOWED)
+            _need(i.get("type") in ("DWord", "QWord") and (not i.get("exists") or _number(i.get("value"))))
+    elif aid == "startup.toggle":
+        _check_startup(p)
+    elif aid in ("startup.orphans", "startup.restore"):
+        for i in _list(p):
+            _check_startup(i)
+            _need(not i.get("hex") or _matches(r"(?:[0-9a-f]{2}){1,64}", i["hex"]))
+    elif aid == "svc.start":
+        _need(p.get("name") in SERVICES_ALLOWED and p.get("start") in ("auto", "delayed-auto", "demand", "disabled"))
+    elif aid == "nic.power":
+        _check_nic(p)
+        _need(isinstance(p.get("keywords"), list) and all(_matches(r"\*?\w{1,64}", k) for k in p["keywords"]))
+    elif aid == "nic.restore":
+        _check_nic(p)
+        b = p["before"]
+        _need(all(_matches(r"\*?\w{1,64}", k) and _matches(r"[\w.-]{0,64}", v) for k, v in (b.get("kw") or {}).items()))
+        cap = b.get("pnpCap")
+        _need(not cap or not cap.get("exists") or _number(cap.get("value")))
+    elif aid == "dns.doh":
+        _need(_matches(_GUID, p.get("guid")))
+        for ip in _list(p, "servers"):
+            _need(isinstance(ip, str) and "%" not in ip)
+            ipaddress.ip_address(ip)
+    elif aid in ("fw.on", "fw.restore"):
+        _need(set(_list(p, "profiles")) <= {"Domain", "Private", "Public"})
+    elif aid == "wsl.config":
+        _need(_number(p.get("memory")) and 1 <= p["memory"] <= 4096)
+    elif aid == "wsl.restore":
+        _need(p.get("content") is None or isinstance(p["content"], str))
+    else:
+        _need(aid in ("power.plan", "defender.rt", "defender.rt.off", "smb1.off", "smb1.on"))
+
+
+def allowed(aid, params):
+    try:
+        _validate(aid, params)
+        return True
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
 
 
 # ---------------------------------------------------------------- actions in Python (no PowerShell)
@@ -217,17 +363,27 @@ def _wslrestore(params):
     return {"ok": True}
 
 
-PY = {"wsl.config": _wslconfig, "wsl.restore": _wslrestore}
+def _in_user_folder(fn):
+    def run(params):
+        with as_user():
+            return fn(params)
+    return run
 
-# Programs and addresses the "Open" button can open (no arbitrary commands from the page)
-OPEN_PREFIXES = ("ms-settings:", "windowsdefender:", "https://")
-OPEN_EXACT = {"devmgmt.msc", "SystemPropertiesAdvanced.exe", "taskmgr.exe", "services.msc", "eventvwr.msc"}
+
+PY = {"wsl.config": _in_user_folder(_wslconfig), "wsl.restore": _in_user_folder(_wslrestore)}
+
+# What the "Open" button can open: Windows pages only. Web addresses are normal links, opened by the browser itself.
+OPEN_PAGES = re.compile(r"ms-settings:[a-z-]*|windowsdefender:(//[a-z]+)?")
+OPEN_TOOLS = {"devmgmt.msc", "SystemPropertiesAdvanced.exe"}
 
 
 def open_target(uri):
-    if not (uri.startswith(OPEN_PREFIXES) or uri in OPEN_EXACT):
+    if OPEN_PAGES.fullmatch(uri):
+        open_as_user(uri)
+    elif uri in OPEN_TOOLS:
+        open_as_user(system_exe(uri))
+    else:
         return False
-    os.startfile(uri)
     return True
 
 
@@ -245,7 +401,12 @@ def _run_ps_batch(batch):
 
 def run(items, record=True):
     """items: [{"id": ..., "params": {...}}]. Returns a list of outcomes {id, ok, msg, journal}."""
-    known = [it for it in items if it.get("id") in PS or it.get("id") in PY]
+    known = [it for it in items if (it.get("id") in PS or it.get("id") in PY) and allowed(it["id"], it.get("params") or {})]
+    if record:
+        try:
+            journal.check()
+        except journal.JournalError as e:  # without the journal the change could not be undone
+            return [{"id": it.get("id"), "ok": False, "msg": f"Nothing was changed. {e}", "journal": None} for it in items]
     out = []
     ps_batch = [(it["id"], it.get("params") or {}) for it in known if it["id"] in PS]
     try:
@@ -267,19 +428,38 @@ def run(items, record=True):
         if record:
             entry = journal.add("action", describe(aid, params), res.get("msg") or "", before=res.get("before"), after=res.get("after"),
                                 undo=_undo_spec(aid, params, res), ok=bool(res.get("ok")), message=res.get("msg") or "")
+            if entry is None and res.get("ok"):
+                res["msg"] = f"{describe(aid, params)}: applied, but not saved in the Journal, so it cannot be undone from there."
+                if res.get("before") is not None:
+                    res["msg"] += f" Previous value: {json.dumps(res['before'], ensure_ascii=False)}"
         out.append({"id": aid, "ok": bool(res.get("ok")), "msg": res.get("msg") or "", "journal": entry["id"] if entry else None})
     for it in items:
         if it not in known:
-            out.append({"id": it.get("id"), "ok": False, "msg": "Unknown action."})
+            out.append({"id": it.get("id"), "ok": False, "msg": "Action not allowed: these settings are not among those the monitor can change."})
     return out
 
 
+def describe_undo(entry_id):
+    """What the undo really does, from its content and not from the stored title."""
+    try:
+        e = journal.get(entry_id)
+        return describe(e["undo"]["action"], e["undo"]["params"])
+    except Exception:
+        return "unknown"
+
+
 def undo(entry_id):
-    e = journal.get(entry_id)
+    try:
+        e = journal.get(entry_id)
+    except journal.JournalError as err:
+        return {"ok": False, "msg": str(err)}
     if not e or not e.get("undo") or e.get("undone"):
         return {"ok": False, "msg": "This entry cannot be undone (or has already been undone)."}
     spec = e["undo"]
     res = run([{"id": spec["action"], "params": spec["params"]}], record=False)[0]
     if res["ok"]:
-        journal.mark_undone(entry_id, res.get("msg", ""))
+        try:
+            journal.mark_undone(entry_id, res.get("msg", ""))
+        except journal.JournalError as err:
+            res["msg"] = f"Change undone, but the Journal still shows it as active. {err}"
     return res

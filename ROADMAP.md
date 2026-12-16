@@ -29,14 +29,12 @@ Planned ideas and improvements, in rough order of priority. No date is guarantee
 
 From the code review:
 
-- [ ] **Local server security**: address check on read requests too, session secret, framing protection, PC check-up actions chosen by the server and not by the browser.
-- [ ] **Guaranteed reversibility**: a Journal that is not lost if a file is unreadable, undo available even when a change stops halfway, game mode that remembers the closed apps even after an interruption.
-- [ ] **Single instance** of the monitor: today a second start can launch a second server.
+- [ ] **Guaranteed reversibility**: undo available even when a change stops halfway, game mode that remembers the closed apps even after an interruption.
 - [ ] **More cautious deletions** in "Left unused": only real temporary folders, re-check of the file before deleting.
-- [ ] Crash Analyzer: PCIe, WHEA and WinDbg sections always visible in the dashboard even with a single graphics card; event log read errors reported instead of shown as "no events".
+- [ ] Crash Analyzer: PCIe, WHEA and WinDbg sections always visible in the dashboard even with a single graphics card.
 - [ ] **Keyboard use** and accessibility of the dashboard: process table, tabs, confirmation dialogs, status announcements, contrast.
 - [ ] Lighter dashboard: no refresh while the tab is hidden, table updated only where it changes.
-- [ ] Automated tests for process classification, the PC check-up and the actions (apply and undo), with pytest and Pester.
+- [ ] More automated tests: process classification, the PC check-up and the actions (apply and undo).
 
 Other:
 

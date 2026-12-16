@@ -8,7 +8,6 @@
 import os
 import sys
 import threading
-import webbrowser
 import winreg
 
 import journal
@@ -38,6 +37,7 @@ def autostart_enabled():
 
 
 def set_autostart(enable):
+    journal.check()  # raises before touching the registry if the change could not be recorded
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
         if enable:
             winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, autostart_command())
@@ -65,9 +65,16 @@ def _icon_image(alert=False):
     return img
 
 
+def _toggle_autostart(icon):
+    try:
+        set_autostart(not autostart_enabled())
+    except journal.JournalError as e:
+        icon.notify(f"Nothing was changed. {e}"[:250], "PC-control")
+
+
 class Tray:
-    def __init__(self, url, sentinel, on_exit):
-        self.url = url
+    def __init__(self, open_dashboard, sentinel, on_exit):
+        self.open_dashboard = open_dashboard
         self.sentinel = sentinel
         self.on_exit = on_exit
         self.icon = None
@@ -83,7 +90,7 @@ class Tray:
     def _status_text(self, _item=None):
         s = self.sentinel.summary()
         if not s["ok"]:
-            return "Health: reading…"
+            return "Health: event log not readable" if s["error"] else "Health: reading…"
         n = s["since_boot"]
         return "Health: no critical errors since startup" if not n else f"Health: {n} critical events since startup"
 
@@ -101,11 +108,11 @@ class Tray:
     def run(self):
         """Blocks the calling thread (must run on the main thread)."""
         import pystray
-        open_dash = lambda *_: (setattr(self, "alert", False), self.icon and setattr(self.icon, "icon", _icon_image(False)), webbrowser.open(self.url))
+        open_dash = lambda *_: (setattr(self, "alert", False), self.icon and setattr(self.icon, "icon", _icon_image(False)), self.open_dashboard())
         menu = pystray.Menu(
             pystray.MenuItem("Open PC-control", open_dash, default=True),
             pystray.MenuItem(self._status_text, None, enabled=False),
-            pystray.MenuItem("Start with Windows", lambda *_: set_autostart(not autostart_enabled()), checked=lambda _i: autostart_enabled()),
+            pystray.MenuItem("Start with Windows", lambda *_: _toggle_autostart(self.icon), checked=lambda _i: autostart_enabled()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Exit", lambda *_: self._quit()),
         )

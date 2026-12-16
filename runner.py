@@ -3,28 +3,32 @@
 The script receives the $Results variable (ordered dictionary) and the $In variable (parameters passed from Python);
 whatever it puts in $Results comes back to Python as a dictionary. Each block can handle its own errors.
 """
+import base64
 import json
 import os
+import secrets
 import subprocess
 import tempfile
-import uuid
 
 from health import ElevatedProcess, is_admin
+from winsafe import CREATE_NO_WINDOW, POWERSHELL, PS_SAFE_ENV, PS_WORK_CLOSE, PS_WORK_OPEN, ps_quote, verified_script
 
-CREATE_NO_WINDOW = 0x08000000
-POWERSHELL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\WindowsPowerShell\v1.0\powershell.exe")
-
-_WRAPPER = """$ErrorActionPreference = 'Stop'
+_WRAPPER = """{safe_env}$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-if ($env:PSModulePath) {{ $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object {{ $_ -and $_ -notmatch '\\\\PowerShell\\\\7|\\\\Documents\\\\PowerShell\\\\' }}) -join ';' }}
 $Results = [ordered]@{{}}
-$In = Get-Content -LiteralPath '{inp}' -Raw -Encoding UTF8 | ConvertFrom-Json
+$In = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{params}')) | ConvertFrom-Json
 try {{
+{work_open}
 {body}
 }} catch {{
   $Results['__error'] = "$_"
+}} finally {{
+  {work_close}
 }}
-$Results | ConvertTo-Json -Depth 6 -Compress | Out-File -LiteralPath '{out}' -Encoding utf8
+$bytes = [Text.Encoding]::UTF8.GetBytes(($Results | ConvertTo-Json -Depth 6 -Compress))
+# CreateNew: with administrator rights, a file somebody else put there must not be overwritten
+$stream = [IO.File]::Open({out}, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+try {{ $stream.Write($bytes, 0, $bytes.Length) }} finally {{ $stream.Dispose() }}
 """
 
 
@@ -37,16 +41,16 @@ def run(body, params=None, admin=False, timeout=900):
     With admin=True the UAC prompt appears (unless the monitor is already running as administrator).
     Raises RunError("cancelled") if the user declines the prompt."""
     tmp = tempfile.gettempdir()
-    tag = uuid.uuid4().hex[:10]
-    script = os.path.join(tmp, f"mp-run-{tag}.ps1")
-    inp = os.path.join(tmp, f"mp-run-{tag}-in.json")
-    out = os.path.join(tmp, f"mp-run-{tag}-out.json")
-    with open(inp, "w", encoding="utf-8") as f:
-        json.dump(params or {}, f, ensure_ascii=False)
-    with open(script, "w", encoding="utf-8-sig") as f:
-        f.write(_WRAPPER.format(inp=inp.replace("'", "''"), out=out.replace("'", "''"), body=body))
-    args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script]
+    script = os.path.join(tmp, f"mp-run-{secrets.token_hex(16)}.ps1")
+    out = os.path.join(tmp, f"mp-run-{secrets.token_hex(16)}-out.json")  # another name: the script's one must not reveal it
+    # Parameters travel inside the script as Base64 data: one fingerprint covers the code and the values
+    data = base64.b64encode(json.dumps(params or {}).encode("utf-8")).decode("ascii")
+    text = _WRAPPER.format(safe_env=PS_SAFE_ENV, params=data, out=ps_quote(out), body=body,
+                           work_open=PS_WORK_OPEN, work_close=PS_WORK_CLOSE)
     try:
+        with open(script, "x", encoding="utf-8", newline="") as f:
+            f.write(text)
+        args = verified_script(script, text.encode("utf-8"))
         if admin and not is_admin():
             try:
                 proc = ElevatedProcess(POWERSHELL, args)
@@ -55,7 +59,10 @@ def run(body, params=None, admin=False, timeout=900):
             proc.wait()
         else:
             env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
-            subprocess.run([POWERSHELL] + args, env=env, capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW)
+            try:
+                subprocess.run([POWERSHELL] + args, env=env, capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW)
+            except subprocess.TimeoutExpired:
+                raise RunError("The script took too long and was stopped.")
         try:
             with open(out, encoding="utf-8-sig") as f:
                 txt = f.read().strip()
@@ -66,7 +73,7 @@ def run(body, params=None, admin=False, timeout=900):
             raise RunError(res["__error"])
         return res
     finally:
-        for p in (script, inp, out):
+        for p in (script, out):
             try:
                 os.remove(p)
             except OSError:

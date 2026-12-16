@@ -6,6 +6,7 @@ reopening works even after the monitor restarts.
 """
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -13,13 +14,12 @@ import time
 import psutil
 
 import journal
+from winsafe import CREATE_NO_WINDOW, as_user, start_app, system_exe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
 STATE = os.path.join(DATA, "gamemode.json")
 SETTINGS = os.path.join(DATA, "settings.json")
-CREATE_NO_WINDOW = 0x08000000
-DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
 # Programs that must never be suggested or closed
 PROTECTED = {"explorer.exe", "dwm.exe", "csrss.exe", "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe", "system",
@@ -28,6 +28,7 @@ PROTECTED = {"explorer.exe", "dwm.exe", "csrss.exe", "winlogon.exe", "services.e
              "sihost.exe", "taskhostw.exe", "runtimebroker.exe", "applicationframehost.exe", "fontdrvhost.exe", "conhost.exe",
              "openrgb.exe", "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "riotclientservices.exe", "vgc.exe",
              "battle.net.exe", "galaxyclient.exe", "eadesktop.exe", "ubisoftconnect.exe", "discord.exe"}
+_APP = re.compile(r"[^\\/:*?\"<>|\x00-\x1f]{1,200}\.exe", re.I)
 DEFAULTS = {"apps": [], "wsl": True, "docker": True, "force": False}
 
 
@@ -40,21 +41,32 @@ def _read(path, default):
 
 
 def _write(path, data):
-    os.makedirs(DATA, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
+    with as_user():
+        os.makedirs(DATA, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+
+
+def _valid(s):
+    """Program names only (taskkill accepts wildcards) and never the protected ones, also if the file was edited by hand."""
+    apps = s.get("apps") if isinstance(s.get("apps"), list) else []
+    return {"apps": sorted({a for a in apps if isinstance(a, str) and _APP.fullmatch(a) and a.lower() not in PROTECTED})[:100],
+            **{k: s[k] if isinstance(s.get(k), bool) else DEFAULTS[k] for k in ("wsl", "docker", "force")}}
 
 
 def settings():
-    s = _read(SETTINGS, {}).get("gamemode") or {}
-    return {**DEFAULTS, **s}
+    s = _read(SETTINGS, {})
+    s = s.get("gamemode") if isinstance(s, dict) else None
+    return _valid({**DEFAULTS, **(s if isinstance(s, dict) else {})})
 
 
 def save_settings(new):
     all_s = _read(SETTINGS, {})
+    if not isinstance(all_s, dict):
+        all_s = {}
     cur = settings()
     cur.update({k: new[k] for k in ("apps", "wsl", "docker", "force") if k in new})
-    cur["apps"] = sorted({a for a in cur["apps"] if a and a.lower() not in PROTECTED})
+    cur = _valid(cur)
     all_s["gamemode"] = cur
     _write(SETTINGS, all_s)
     return cur
@@ -97,13 +109,13 @@ def _close(name, force):
     if not procs:
         return None, "not running"
     exe = _main_exe(procs)
-    subprocess.run(["taskkill", "/IM", name], capture_output=True, creationflags=CREATE_NO_WINDOW)
+    subprocess.run([system_exe("taskkill.exe"), "/IM", name], capture_output=True, creationflags=CREATE_NO_WINDOW)
     for _ in range(16):
         time.sleep(0.5)
         if not _procs(name):
             return exe, "closed"
     if force:
-        subprocess.run(["taskkill", "/F", "/T", "/IM", name], capture_output=True, creationflags=CREATE_NO_WINDOW)
+        subprocess.run([system_exe("taskkill.exe"), "/F", "/T", "/IM", name], capture_output=True, creationflags=CREATE_NO_WINDOW)
         time.sleep(1)
         return exe, "closed (forced)" if not _procs(name) else "will not close"
     return exe, "did not respond to the close request"
@@ -111,7 +123,7 @@ def _close(name, force):
 
 def _wsl_running():
     try:
-        r = subprocess.run(["wsl.exe", "--list", "--running", "--quiet"], capture_output=True, timeout=15, creationflags=CREATE_NO_WINDOW)
+        r = subprocess.run([system_exe("wsl.exe"), "--list", "--running", "--quiet"], capture_output=True, timeout=15, creationflags=CREATE_NO_WINDOW)
         return bool(r.stdout.decode("utf-16-le", errors="ignore").strip("\x00\r\n﻿ "))
     except Exception:
         return False
@@ -141,7 +153,7 @@ def activate():
                 report.append("Docker Desktop: closed")
         wsl = False
         if s["wsl"] and _wsl_running():
-            subprocess.run(["wsl.exe", "--shutdown"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
+            subprocess.run([system_exe("wsl.exe"), "--shutdown"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
             wsl = True
             report.append("WSL: shut down")
         time.sleep(2)
@@ -152,6 +164,12 @@ def activate():
         return {"ok": True, "msg": f"RAM freed: {freed / 2**30:.1f} GB", "report": report, "freed": freed}
 
 
+def _reopenable(exe, name):
+    """The list of closed apps is a file: start only a local .exe with the same name as the app that was closed."""
+    return (isinstance(exe, str) and isinstance(name, str) and re.match(r"[A-Za-z]:\\", exe) is not None
+            and _APP.fullmatch(name) is not None and os.path.basename(exe).lower() == name.lower() and os.path.isfile(exe))
+
+
 def deactivate():
     with _lock:
         st = state()
@@ -159,14 +177,14 @@ def deactivate():
             return {"ok": False, "msg": "Game mode is not on."}
         reopened = []
         for c in st.get("closed", []):
-            if c.get("exe") and os.path.isfile(c["exe"]) and not _procs(c["name"]):
+            if _reopenable(c.get("exe"), c.get("name")) and not _procs(c["name"]):
                 try:
-                    subprocess.Popen([c["exe"]], creationflags=DETACHED, close_fds=True, cwd=os.path.dirname(c["exe"]))
+                    start_app(c["exe"])
                     reopened.append(c["name"])
                 except OSError:
                     pass
-        if st.get("docker") and os.path.isfile(st["docker"]):
-            subprocess.Popen([st["docker"]], creationflags=DETACHED, close_fds=True)
+        if _reopenable(st.get("docker"), "Docker Desktop.exe"):
+            start_app(st["docker"])
             reopened.append("Docker Desktop")
         _write(STATE, {"active": False, "last": st.get("ts")})
         journal.add("gamemode", "Game mode disabled", "Reopened: " + (", ".join(reopened) or "none"))
