@@ -2,7 +2,7 @@
 and dist\\CrashAnalyzer-Quick-EN.bat: the same code without the menu (quick analysis, English report).
 
 Each .bat carries the code of crash_analyzer.ps1 at its end; when started it asks for administrator rights,
-extracts the script to %TEMP%, runs it and deletes it. The target PC does not need Python.
+runs the script from memory, without extracting it to a file. The target PC does not need Python.
 
 Usage:  python build_standalone.py
 """

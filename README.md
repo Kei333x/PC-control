@@ -100,7 +100,7 @@ The browser opens at http://127.0.0.1:8765. Alternatively, download the ZIP from
 - **Security warnings**: flags processes with system names (for example `svchost.exe`) that are not in `System32`, typical of malware.
 - **Advanced details**: command line, working directory, priority, total CPU time, handles, network connections.
 - **Grouping by name** (for example all Chrome instances added together), free-text search, category filters, sorting by column.
-- **Process termination** with confirmation and a warning if the process is critical.
+- **Process termination** with confirmation; processes critical for Windows cannot be ended.
 - Automatic light/dark theme, layout that also works in narrow windows.
 
 ## Requirements
@@ -136,13 +136,13 @@ python monitor.py --no-browser  # server only
 python monitor.py --tray        # with the notification-area icon
 ```
 
-If the monitor is already running, a new start only opens the browser.
+If the monitor is already running, a new start only opens the browser. If it runs as administrator, open the dashboard from its icon instead.
 
 **To quit:** right-click the notification-area icon → **Exit**; if you started it from a terminal, `Ctrl+C`. Without the icon, end the `pythonw.exe` process whose command line contains `monitor.py` from Task Manager (the dashboard cannot end its own server).
 
 ## Crash Analyzer
 
-Analysis of Windows crashes and unexpected shutdowns (`crash_analyzer.ps1`). It does not change the system: it reads logs and events, chkdsk works read-only and sfc only verifies. The only possible installation is WinDbg, and only if requested.
+Analysis of Windows crashes and unexpected shutdowns (`crash_analyzer.ps1`). It does not change the system: it reads logs and events, chkdsk works read-only and sfc only verifies. The only possible installation is WinDbg, and only if requested. Besides the report, it uses a working folder in `C:\Program Files\PC-control-work`, emptied at the end; the full analysis keeps there the debug symbols downloaded for WinDbg (`symbols`), which you can delete.
 
 **Quick analysis (2-5 minutes):**
 - unexpected shutdowns (Kernel-Power 41) classified as: blue screen, sudden shutdown with no errors (power/temperature), power button held down, crash during sleep;
@@ -186,7 +186,8 @@ powershell -ExecutionPolicy Bypass -File crash_analyzer.ps1 -Mode quick -Lang en
 | `-Days` | number of days to analyze | 90 |
 | `-OutDir` | report folder | `Desktop\Crash-Report-PCNAME-DATE` |
 | `-Json` | also writes `report.json` | no |
-| `-StatusFile` | JSON file with progress (used by the dashboard) | none |
+| `-StatusFile` | JSON file with progress | none |
+| `-WorkDir` | working folder with the progress in `status.json` (used by the dashboard); as administrator it must be a folder inside `C:\Program Files\PC-control-work` | a random folder in there |
 | `-WinDbg` | `ask`, `install`, `skip` | `ask` from the menu, `skip` otherwise |
 | `-NoOpen`, `-NoZip` | do not open the report / do not create the ZIP | no |
 
@@ -230,7 +231,7 @@ Restart the monitor to apply the changes.
 
 ## Local API
 
-Requests to `/api/…` need the `X-Session-Key` header with the key found in the dashboard page (`<meta name="session-key">`, first word). `/api/icon` and `/api/health/file` take the second word in the `k` parameter instead.
+Requests to `/api/…` need the `X-Session-Key` header with the key found in the dashboard page (`<meta name="session-key">`, first word). `/api/icon` and `/api/health/file` take the second word in the `k` parameter instead. When the monitor runs as administrator, the page contains the key only if opened from the monitor or from its icon.
 
 | Endpoint | Description |
 |---|---|
@@ -282,6 +283,7 @@ Requests to `/api/…` need the `X-Session-Key` header with the key found in the
 | `network.py` | Live network speed, stability test (ICMP ping) and DNS server comparison; also runnable on its own |
 | `index.html` | Web interface (HTML, CSS and JavaScript, no external libraries) |
 | `porte_log.ps1` | Standalone, read-only script: logs the dynamic ports used by each process to `data\porte_*.csv` until you press `Ctrl+C` |
+| `tests\` | Automated tests: pytest for Python, Pester in `tests\ps\` for PowerShell |
 
 ## Known limitations
 

@@ -25,7 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Only one monitor can listen on the port; malformed or oversized requests are refused.
 
 ### Changed
-- API: `POST /api/actions/run` takes `{"uids":[…]}` and `POST /api/kill` takes `{"pid":…,"name":…,"started":…}`.
+- Crash Analyzer: run as administrator, it keeps the debug symbols for WinDbg in `C:\Program Files\PC-control-work\symbols` instead of `C:\symbols`; Crash Analyzer no longer uses the old folder. New `-WorkDir` parameter, used by the dashboard.
+- API (incompatible with earlier scripts): every request needs the session key. `POST /api/actions/run` takes `{"uids":[…]}` and `POST /api/kill` takes `{"pid":…,"name":…,"started":…}`.
 - The whole project is now in English: interface, messages, documentation and code comments. The launchers are renamed to `Start Monitor.bat` and `Start as administrator.bat` (formerly `Avvia Monitor.bat` and `Avvia come amministratore.bat`). Crash Analyzer reports stay available in Italian and English; entries already in the Journal keep the language they were written in.
 - README reorganized for visitors from the public repository: summary, quick start, contents, a new "Privacy and security" section (what goes out to the internet, data contained in Crash Analyzer reports, known limits of the local server), "Contributing" and "License" sections.
 - Crash Analyzer: the default report language is now English (it used to follow the Windows language), from the command line and `CrashAnalyzer.bat` as well as in the dashboard and the `/api/health/run` API. Italian is still available with `-Lang it`, the `L` key or the "Report language" menu.
