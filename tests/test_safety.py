@@ -278,3 +278,13 @@ def test_without_explorer_an_elevated_monitor_writes_nothing(monkeypatch, journa
     with pytest.raises(journal.JournalError):
         journal.check()
     assert not os.path.exists(journal.FILE)
+
+
+def test_debugger_gets_a_protected_profile():
+    code = open(os.path.join(os.path.dirname(runner.__file__), "crash_analyzer.ps1"), encoding="utf-8-sig").read()
+    assert 0 < code.index("$env:LOCALAPPDATA = $env:TEMP") < code.index("Start-Process -FilePath $cdb")
+
+
+def test_crash_analyzer_keeps_bom_and_crlf():
+    data = open(os.path.join(os.path.dirname(runner.__file__), "crash_analyzer.ps1"), "rb").read()
+    assert data.startswith(b"\xef\xbb\xbf") and data.count(b"\n") == data.count(b"\r\n")

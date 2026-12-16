@@ -908,12 +908,17 @@ if ($Full) {
       Info "Debugger: $cdb"
       $symDir = if ($AsAdmin) { Join-Path $WorkBase 'symbols' } else { Join-Path $env:SystemDrive 'symbols' }
       $symPath = "srv*$symDir*https://msdl.microsoft.com/download/symbols"
+      if ($WorkDir) {
+        # The debugger also loads extensions from the user's profile, where any program can put one
+        $env:LOCALAPPDATA = $env:TEMP; $env:APPDATA = $env:TEMP; $env:USERPROFILE = $env:TEMP
+        Get-ChildItem env: | Where-Object { $_.Name -match '^(_NT_|DBG)' } | ForEach-Object { Remove-Item -LiteralPath "env:$($_.Name)" }
+      }
       foreach ($f in $toAnalyze) {
         $log = Join-Path $OutDir ("windbg-analysis-{0}.txt" -f [IO.Path]::GetFileNameWithoutExtension($f.Name))
         Info ((L 'Analyzing {0} (may take a few minutes: downloading symbols)...' 'Analisi di {0} (può richiedere qualche minuto: download dei simboli)...') -f $f.Name)
         Set-Status 'running' ((L 'WinDbg: analyzing {0}' 'WinDbg: analisi di {0}') -f $f.Name)
         try {
-          $pr = Start-Process -FilePath $cdb -ArgumentList @('-z', "`"$($f.FullName)`"", '-y', "`"$symPath`"", '-c', '"!analyze -v; q"') -RedirectStandardOutput $log -NoNewWindow -PassThru
+          $pr = Start-Process -FilePath $cdb -ArgumentList @('-z', "`"$($f.FullName)`"", '-y', "`"$symPath`"", '-c', '"!analyze -v; q"') -RedirectStandardOutput $log -WorkingDirectory $OutDir -NoNewWindow -PassThru
           if (-not $pr.WaitForExit(600000)) { $pr.Kill(); Warn (L 'Timeout (10 minutes), analysis aborted.' 'Tempo scaduto (10 minuti), analisi interrotta.') }
           $txt = Get-Content $log -Raw -ErrorAction SilentlyContinue
           function Grab($k) { if ($txt -match "(?m)^$k\s*:\s*(.+)$") { $matches[1].Trim() } else { '' } }
