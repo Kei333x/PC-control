@@ -11,7 +11,7 @@ import re
 
 import journal
 import runner
-from winsafe import open_as_user, system_exe
+from winsafe import as_user, open_as_user, system_exe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -363,7 +363,14 @@ def _wslrestore(params):
     return {"ok": True}
 
 
-PY = {"wsl.config": _wslconfig, "wsl.restore": _wslrestore}
+def _in_user_folder(fn):
+    def run(params):
+        with as_user():
+            return fn(params)
+    return run
+
+
+PY = {"wsl.config": _in_user_folder(_wslconfig), "wsl.restore": _in_user_folder(_wslrestore)}
 
 # What the "Open" button can open: Windows pages only. Web addresses are normal links, opened by the browser itself.
 OPEN_PAGES = re.compile(r"ms-settings:[a-z-]*|windowsdefender:(//[a-z]+)?")

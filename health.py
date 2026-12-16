@@ -19,7 +19,7 @@ from datetime import datetime
 
 import psutil
 
-from winsafe import CREATE_NO_WINDOW, EXPLORER, POWERSHELL, is_admin, open_folder, is_link, ps_quote, verified_script
+from winsafe import CREATE_NO_WINDOW, EXPLORER, POWERSHELL, WORK, as_user, is_admin, open_folder, ps_quote, verified_script
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "crash_analyzer.ps1")
@@ -320,18 +320,18 @@ class Analyzer:
         with self.lock:
             if self.job and self.job.get("state") in ("starting", "running"):
                 return {"ok": False, "message": "An analysis is already running."}
-            os.makedirs(REPORTS, exist_ok=True)
-            if is_link(REPORTS):  # the analysis writes with administrator rights: never through a link
-                return {"ok": False, "message": "The crash_reports folder is a link: replace it with a normal folder."}
-            # random suffix: nobody can prepare a file or a link with this name in advance
-            rid = f"{os.environ.get('COMPUTERNAME', 'PC')}-{datetime.now():%Y%m%d-%H%M%S}-{mode}-{secrets.token_hex(8)}"
+            with as_user():
+                os.makedirs(REPORTS, exist_ok=True)
+            rid = f"{os.environ.get('COMPUTERNAME', 'PC')}-{datetime.now():%Y%m%d-%H%M%S}-{mode}"
             out = os.path.join(REPORTS, rid)
-            status_file = os.path.join(REPORTS, f".status-{rid}.json")
+            # The elevated script works in a protected folder, readable by the user, then copies the report without elevated rights
+            work = os.path.join(WORK, secrets.token_hex(16))
+            status_file = os.path.join(work, "status.json")
             self.job = {"id": rid, "state": "starting", "mode": mode, "lang": lang, "days": days,
                         "started": time.time(), "step": 0, "total": 13 if mode == "full" else 8,
                         "text": "Waiting for Windows permission (UAC)…", "status_file": status_file, "message": ""}
         args = verified_script(SCRIPT, SCRIPT_BYTES, f"-Mode {ps_quote(mode)} -Lang {ps_quote(lang)} -Days {int(days)} -OutDir {ps_quote(out)}"
-                               f" -Json -StatusFile {ps_quote(status_file)} -WinDbg {ps_quote(windbg)} -NoOpen")
+                               f" -Json -WorkDir {ps_quote(work)} -WinDbg {ps_quote(windbg)} -NoOpen")
         threading.Thread(target=self._run, args=(args,), daemon=True).start()
         return {"ok": True, "id": rid}
 
@@ -359,15 +359,11 @@ class Analyzer:
                 job.update(state="cancelled", message="Analysis stopped.")
             elif code == 87:
                 job.update(state="error", message="crash_analyzer.ps1 has changed since the monitor was started: restart the monitor.")
-            elif st.get("state") == "done" and _report_dir(job["id"]):
-                job.update(state="done", step=job["total"], text=st.get("text", ""), message="")
+            elif _report_dir(job["id"]):  # report.json is copied last
+                job.update(state="done", step=job["total"], text="Completed", message="")
             else:
                 job.update(state="error", message=st.get("text") or f"The analysis ended with exit code {code}.")
             job["finished"] = time.time()
-            try:
-                os.remove(job["status_file"])
-            except OSError:
-                pass
 
     def cancel(self):
         with self.lock:

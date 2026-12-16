@@ -16,29 +16,79 @@ import psutil
 
 import journal
 import runner
-from winsafe import CREATE_NO_WINDOW, WINDIR, is_admin, is_link, open_folder
+from winsafe import CREATE_NO_WINDOW, WINDIR, as_user, is_admin, is_link, open_folder
 
-# PowerShell deletion that never goes through junctions and symbolic links: the link itself is removed, its target is
-# left alone. With administrator rights a link prepared by another program could otherwise delete anything.
 PS_REMOVE_TREE = r"""
-function Long-Path($p) { if ($p.StartsWith('\\')) { $p } else { '\\?\' + $p } }
-function Test-Link($p) { ([IO.File]::GetAttributes((Long-Path $p)) -band [IO.FileAttributes]::ReparsePoint) -ne 0 }
-function Test-LinkAbove($p) {
-  for ($d = [IO.Path]::GetDirectoryName($p); $d; $d = [IO.Path]::GetDirectoryName($d)) { if (Test-Link $d) { return $true } }
-  $false
-}
-function Remove-Tree($p) {
-  try {
-    $l = Long-Path $p
-    $a = [IO.File]::GetAttributes($l)
-    $isDir = ($a -band [IO.FileAttributes]::Directory) -ne 0
-    if (($a -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
-      if ($isDir) { foreach ($e in [IO.Directory]::GetFileSystemEntries($l)) { Remove-Tree ($e.Substring($l.Length - $p.Length)) } }
-      if (($a -band [IO.FileAttributes]::ReadOnly) -ne 0) { [IO.File]::SetAttributes($l, [IO.FileAttributes]::Normal) }
+# Deletes by handle: each object is opened without following links, its real position is checked and that very object is
+# deleted. Replacing a folder with a link in the meantime therefore has no effect. Links are removed, never their targets.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class SafeTree {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int cls, IntPtr buffer, uint size);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(SafeFileHandle h, int cls, byte[] buffer, uint size);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder path, uint size, uint flags);
+  [DllImport("ntdll.dll")] static extern int RtlAdjustPrivilege(int privilege, bool enable, bool thread, out bool previous);
+  const int Size = 65536;
+  static SafeFileHandle Open(string path, uint access) { return CreateFileW(path, access, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero); } // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+  static bool IsAt(SafeFileHandle h, string path) {
+    StringBuilder real = new StringBuilder(33000);
+    uint n = GetFinalPathNameByHandleW(h, real, 33000, 0);
+    return n > 0 && n < 33000 && string.Equals(real.ToString(), path, StringComparison.OrdinalIgnoreCase);
+  }
+  static List<string> Names(string path) {
+    List<string> names = new List<string>();
+    IntPtr buffer = Marshal.AllocHGlobal(Size);
+    try {
+      using (SafeFileHandle h = Open(path, 0x100001)) {
+        if (h.IsInvalid || !IsAt(h, path)) return names;
+        for (int cls = 15; GetFileInformationByHandleEx(h, cls, buffer, Size); cls = 14) { // FileFullDirectoryRestartInfo, then FileFullDirectoryInfo
+          for (int at = 0; ; ) {
+            string name = Marshal.PtrToStringUni(new IntPtr(buffer.ToInt64() + at + 68), Marshal.ReadInt32(buffer, at + 60) / 2);
+            if (name != "." && name != "..") names.Add(name);
+            int next = Marshal.ReadInt32(buffer, at);
+            if (next == 0) break;
+            at += next;
+          }
+        }
+      }
+    } finally { Marshal.FreeHGlobal(buffer); }
+    return names;
+  }
+  static bool Delete(string path) {
+    using (SafeFileHandle h = Open(path, 0x110080)) { // DELETE | SYNCHRONIZE | FILE_READ_ATTRIBUTES
+      if (h.IsInvalid || !IsAt(h, path)) return false;
+      int attributes;
+      if (!Attributes(h, out attributes)) return false;
+      if ((attributes & 0x410) == 0x10) foreach (string name in Names(path)) Delete(path + "\\" + name);
+      if (!IsAt(h, path)) return false;
+      return SetFileInformationByHandle(h, 21, BitConverter.GetBytes(0x13), 4) || SetFileInformationByHandle(h, 4, new byte[] { 1 }, 1);
     }
-    if ($isDir) { [IO.Directory]::Delete($l, $false) } else { [IO.File]::Delete($l) }
-  } catch {}
+  }
+  static bool Attributes(SafeFileHandle h, out int attributes) {
+    IntPtr buffer = Marshal.AllocHGlobal(8);
+    try { bool ok = GetFileInformationByHandleEx(h, 9, buffer, 8); attributes = ok ? Marshal.ReadInt32(buffer) : 0; return ok; }
+    finally { Marshal.FreeHGlobal(buffer); }
+  }
+  static string Long(string path) { return path.StartsWith(@"\\") ? path : @"\\?\" + path; }
+  public static bool Remove(string path) { return Delete(Long(path)); }
+  // True if the path is a link or goes through one
+  public static bool IsLink(string path) {
+    using (SafeFileHandle h = Open(Long(path), 0x80)) {
+      int attributes;
+      return !h.IsInvalid && (!IsAt(h, Long(path)) || (Attributes(h, out attributes) && (attributes & 0x400) != 0));
+    }
+  }
+  // Administrators can then delete protected files without changing their owner and permissions
+  public static void UsePrivileges() { bool b; RtlAdjustPrivilege(17, true, false, out b); RtlAdjustPrivilege(18, true, false, out b); }
 }
+'@
+function Test-Link($p) { [SafeTree]::IsLink($p) }
+function Remove-Tree($p) { [void][SafeTree]::Remove($p) }
 """
 LOCAL = os.environ.get("LOCALAPPDATA", "")
 ROAMING = os.environ.get("APPDATA", "")
@@ -112,7 +162,7 @@ TARGETS = [
 ]
 
 
-NOT_ELEVATED = ("files", "cmd", "docker")  # cleanups not done with administrator rights, see _clean_one
+NOT_ELEVATED = ("cmd", "docker")  # cleanups not done with administrator rights, see _clean_one
 
 
 def _is_link(path):
@@ -224,23 +274,24 @@ class Cleaner:
     def _clean_one(self, t):
         kind = t["clean"]
         if kind in NOT_ELEVATED and is_admin():
-            raise RuntimeError("not available while the monitor runs as administrator: it works in folders that any program "
+            raise RuntimeError("not available while the monitor runs as administrator: this tool is in a folder that any program "
                                "can change. Start the monitor normally and try again")
         if kind == "files":
-            cutoff = time.time() - t.get("age", 0)
-            for p in t["paths"]:
-                if not p or not os.path.isdir(p) or is_link(p):
-                    continue
-                for entry in os.scandir(p):
-                    try:
-                        if t.get("age") and entry.stat(follow_symlinks=False).st_mtime > cutoff:
-                            continue
-                        if entry.is_dir(follow_symlinks=False):
-                            shutil.rmtree(entry.path, ignore_errors=True)
-                        else:
-                            os.remove(entry.path)
-                    except OSError:
-                        pass  # file in use: it stays
+            with as_user():
+                cutoff = time.time() - t.get("age", 0)
+                for p in t["paths"]:
+                    if not p or not os.path.isdir(p) or is_link(p):
+                        continue
+                    for entry in os.scandir(p):
+                        try:
+                            if t.get("age") and entry.stat(follow_symlinks=False).st_mtime > cutoff:
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                shutil.rmtree(entry.path, ignore_errors=True)
+                            else:
+                                os.remove(entry.path)
+                        except OSError:
+                            pass  # file in use: it stays
             return ""
         if kind == "cmd":
             cmd = list(t["cmd"])

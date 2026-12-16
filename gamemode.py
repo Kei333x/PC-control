@@ -14,7 +14,7 @@ import time
 import psutil
 
 import journal
-from winsafe import CREATE_NO_WINDOW, start_app, system_exe
+from winsafe import CREATE_NO_WINDOW, as_user, start_app, system_exe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -41,9 +41,10 @@ def _read(path, default):
 
 
 def _write(path, data):
-    os.makedirs(DATA, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
+    with as_user():
+        os.makedirs(DATA, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
 
 
 def _valid(s):

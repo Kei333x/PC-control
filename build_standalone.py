@@ -26,7 +26,7 @@ if errorlevel 1 (
   exit /b
 )
 ::PRESET::
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:CRASHBAT,[Text.Encoding]::UTF8); $i=$s.IndexOf('#'+'#PS-START#'+'#'); $f=Join-Path $env:TEMP ('CrashAnalyzer-'+$PID+'.ps1'); [IO.File]::WriteAllText($f,$s.Substring($i),(New-Object Text.UTF8Encoding $true)); try { & $f } finally { Remove-Item $f -Force -ErrorAction SilentlyContinue }"
+%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:CRASHBAT,[Text.Encoding]::UTF8); $i=$s.IndexOf('#'+'#PS-START#'+'#'); . ([scriptblock]::Create($s.Substring($i)))"
 echo.
 pause
 exit /b

@@ -11,16 +11,19 @@ import subprocess
 import tempfile
 
 from health import ElevatedProcess, is_admin
-from winsafe import CREATE_NO_WINDOW, POWERSHELL, PS_SAFE_ENV, ps_quote, verified_script
+from winsafe import CREATE_NO_WINDOW, POWERSHELL, PS_SAFE_ENV, PS_WORK_CLOSE, PS_WORK_OPEN, ps_quote, verified_script
 
 _WRAPPER = """{safe_env}$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Results = [ordered]@{{}}
 $In = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{params}')) | ConvertFrom-Json
 try {{
+{work_open}
 {body}
 }} catch {{
   $Results['__error'] = "$_"
+}} finally {{
+  {work_close}
 }}
 $bytes = [Text.Encoding]::UTF8.GetBytes(($Results | ConvertTo-Json -Depth 6 -Compress))
 # CreateNew: with administrator rights, a file somebody else put there must not be overwritten
@@ -42,7 +45,8 @@ def run(body, params=None, admin=False, timeout=900):
     out = os.path.join(tmp, f"mp-run-{secrets.token_hex(16)}-out.json")  # another name: the script's one must not reveal it
     # Parameters travel inside the script as Base64 data: one fingerprint covers the code and the values
     data = base64.b64encode(json.dumps(params or {}).encode("utf-8")).decode("ascii")
-    text = _WRAPPER.format(safe_env=PS_SAFE_ENV, params=data, out=ps_quote(out), body=body)
+    text = _WRAPPER.format(safe_env=PS_SAFE_ENV, params=data, out=ps_quote(out), body=body,
+                           work_open=PS_WORK_OPEN, work_close=PS_WORK_CLOSE)
     try:
         with open(script, "x", encoding="utf-8", newline="") as f:
             f.write(text)

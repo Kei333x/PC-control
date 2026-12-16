@@ -7,6 +7,8 @@ import os
 import re
 import subprocess
 import threading
+from contextlib import contextmanager
+from ctypes import wintypes
 
 
 def _system_directory():
@@ -22,6 +24,15 @@ CREATE_NO_WINDOW = 0x08000000
 DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
 
+def _program_files():
+    buf = ctypes.create_unicode_buffer(260)
+    return buf.value if ctypes.windll.shell32.SHGetFolderPathW(None, 0x26, None, 0, buf) == 0 else os.path.join(WINDIR[:3], "Program Files")
+
+
+# Working folders of the elevated scripts: in Program Files nobody else can create, replace or redirect anything
+WORK = os.path.join(_program_files(), "PC-control-work")
+
+
 # First lines of every PowerShell script: only folders that need administrator rights to be changed. By default Windows
 # PowerShell loads commands from Documents\\WindowsPowerShell\\Modules first, where any program can replace them.
 PS_SAFE_ENV = r"""
@@ -32,6 +43,22 @@ $env:PSModulePath = "$PSHOME\Modules"
 $env:Path = "$mpSys;$mpWin;$mpSys\Wbem;$mpSys\WindowsPowerShell\v1.0"
 [Environment]::CurrentDirectory = $mpSys
 """
+
+
+# Temporary folder for an elevated script: in the user's one, any program could replace what the script is about to use
+# (Add-Type, for example, compiles there). Without administrator rights nothing changes.
+PS_WORK_OPEN = r"""
+$mpWork = $null
+if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  $mpBase = [IO.Path]::Combine([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles), 'PC-control-work')
+  $mpWork = [IO.Path]::Combine($mpBase, [Guid]::NewGuid().ToString('N'))
+  $mpAcl = New-Object Security.AccessControl.DirectorySecurity
+  $mpAcl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)')
+  [void][IO.Directory]::CreateDirectory($mpWork, $mpAcl)
+  $env:TEMP = $mpWork; $env:TMP = $mpWork; $env:LIB = $null
+}
+"""
+PS_WORK_CLOSE = "if ($mpWork) { Remove-Item -LiteralPath $mpWork -Recurse -Force -ErrorAction SilentlyContinue }"
 
 
 def system_exe(name):
@@ -52,6 +79,58 @@ def is_link(path):
         return bool(os.lstat(path).st_file_attributes & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
     except OSError:
         return False
+
+
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_kernel32.OpenProcess.restype = wintypes.HANDLE
+_kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+_advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+_advapi32.ImpersonateLoggedOnUser.argtypes = [wintypes.HANDLE]
+_user32.GetShellWindow.restype = wintypes.HWND
+_user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+_identity = threading.local()
+
+
+def _shell_token():
+    """Identity of File Explorer: the user of the desktop, without administrator rights."""
+    pid, token = wintypes.DWORD(), wintypes.HANDLE()
+    _user32.GetWindowThreadProcessId(_user32.GetShellWindow(), ctypes.byref(pid))
+    process = _kernel32.OpenProcess(0x1000, False, pid.value) if pid.value else None  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        raise PermissionError("File Explorer is not running: the files of the user cannot be changed safely")
+    try:
+        if not _advapi32.OpenProcessToken(process, 0x2 | 0x8, ctypes.byref(token)):  # TOKEN_DUPLICATE | TOKEN_QUERY
+            raise PermissionError(f"Identity of the user not available (error {ctypes.get_last_error()})")
+    finally:
+        _kernel32.CloseHandle(process)
+    return token
+
+
+@contextmanager
+def as_user():
+    """File operations of this thread run without administrator rights, even when the monitor has them.
+
+    For every file in folders that normal programs can write to: whoever replaces a folder or a file with a link obtains
+    only what the user could already do. Programs started inside the block are NOT limited."""
+    if getattr(_identity, "active", False) or not is_admin():
+        yield
+        return
+    token = _shell_token()
+    try:
+        if not _advapi32.ImpersonateLoggedOnUser(token):
+            raise PermissionError(f"Identity of the user not available (error {ctypes.get_last_error()})")
+        _identity.active = True
+        try:
+            yield
+        finally:
+            _identity.active = False
+            if not _advapi32.RevertToSelf():
+                os._exit(1)  # the thread must not go on with the wrong identity
+    finally:
+        _kernel32.CloseHandle(token)
 
 
 def ps_quote(text):

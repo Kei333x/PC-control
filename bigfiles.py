@@ -515,27 +515,15 @@ class BigFiles:
                 self.busy = False
 
 
-# Deletion with administrator rights: protected folders (Windows.old and similar) first change owner to
-# the administrators (takeown accepts the answer letter in the Windows language: Y or S).
+# Deletion with administrator rights, for protected folders too (Windows.old and similar)
 _ADMIN_DELETE_PS = cleanup.PS_REMOVE_TREE + r"""
-function Take($p) {
-  $ErrorActionPreference = 'Continue'  # warnings on single files must not stop the rest
-  & takeown.exe /F $p /R /SKIPSL /A /D Y 2>&1 | Out-Null
-  if ($LASTEXITCODE -ne 0) { & takeown.exe /F $p /R /SKIPSL /A /D S 2>&1 | Out-Null }
-  & icacls.exe $p /grant '*S-1-5-32-544:(OI)(CI)F' /T /L /C /Q 2>&1 | Out-Null
-}
+[SafeTree]::UsePrivileges()
 $i = 0
 foreach ($p in @($In.paths)) {
   $k = "p$i"; $i++
-  try {
-    if (-not (Test-Path -LiteralPath $p)) { $Results[$k] = 'ok'; continue }
-    if ((Test-Link $p) -or (Test-LinkAbove $p)) { throw 'not deleted: the path goes through a link' }
-    if ((Get-Item -LiteralPath $p -Force).PSIsContainer) {
-      Remove-Tree $p  # also removes the links inside, so that taking ownership cannot follow them
-      if (Test-Path -LiteralPath $p) { Take $p; Remove-Tree $p }
-    } else { Remove-Item -LiteralPath $p -Force -ErrorAction Stop }
-    $Results[$k] = if (Test-Path -LiteralPath $p) { 'some files could not be deleted (in use or protected)' } else { 'ok' }
-  } catch { $Results[$k] = "$_" }
+  $Results[$k] = if (Test-Link $p) { 'not deleted: the path goes through a link' }
+    elseif ([SafeTree]::Remove($p) -or -not (Test-Path -LiteralPath $p)) { 'ok' }
+    else { 'some files could not be deleted (in use or protected)' }
 }
 """
 

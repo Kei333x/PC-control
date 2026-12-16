@@ -14,6 +14,8 @@ import threading
 import time
 import uuid
 
+from winsafe import as_user
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
 FILE = os.path.join(DATA, "journal.json")
@@ -30,7 +32,8 @@ def _retry(fn):
     """Antivirus, backup and indexing programs can hold the file for a moment: try again before giving up."""
     for attempt in range(_RETRIES):
         try:
-            return fn()
+            with as_user():
+                return fn()
         except PermissionError:
             if attempt == _RETRIES - 1:
                 raise
@@ -64,17 +67,19 @@ def _load():
 def _save(entries):
     tmp = f"{FILE}.{os.getpid()}.tmp"
     try:
-        os.makedirs(DATA, exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(entries, f, ensure_ascii=False, indent=1)
-            f.flush()
-            os.fsync(f.fileno())
-        _retry(lambda: os.replace(tmp, FILE))
+        with as_user():
+            os.makedirs(DATA, exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(entries, f, ensure_ascii=False, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
+            _retry(lambda: os.replace(tmp, FILE))
     except (OSError, TypeError, ValueError) as e:  # ValueError: file names with characters that UTF-8 cannot encode
         raise JournalError(f"Journal not writable: {e}") from e
     finally:
         try:
-            os.remove(tmp)
+            with as_user():
+                os.remove(tmp)
         except OSError:
             pass
 

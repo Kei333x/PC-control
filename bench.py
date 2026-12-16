@@ -19,6 +19,7 @@ import psutil
 
 import journal
 import network
+from winsafe import as_user
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILE = os.path.join(HERE, "data", "benchmarks.json")
@@ -55,6 +56,13 @@ def cpu_test(seconds=2.5, tries=2):
         for _ in range(tries):
             best = max(best, sum(ex.map(lambda _: _hash_for(seconds, buf), range(threads))))
     return {"single": round(single), "multi": round(best / seconds / 2**20), "threads": threads}
+
+
+def _write(data):
+    with as_user():
+        os.makedirs(os.path.dirname(FILE), exist_ok=True)
+        with open(FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
 
 
 def mem_test(size_mb=512, rounds=6):
@@ -180,15 +188,14 @@ class Bench:
             self._step("memory")
             res["mem"] = mem_test()
             self._step("disk")
-            res["disk"] = disk_test()
+            with as_user():
+                res["disk"] = disk_test()
             self._step("network")
             res["net"] = net_test()
             res["duration"] = round(time.time() - res["ts"])
             data = _load()
             data.append(res)
-            os.makedirs(os.path.dirname(FILE), exist_ok=True)
-            with open(FILE, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=1)
+            _write(data)
             journal.add("bench", f"Benchmark: {res['label']}", f"CPU {res['cpu']['single']}/{res['cpu']['multi']} MB/s · disk {res['disk'].get('seq_read', '?')} MB/s",
                         after={"bench_id": res["id"]})
             with self.lock:
@@ -203,8 +210,7 @@ class Bench:
     def delete(self, rid):
         journal.remove_where(lambda e: e["kind"] == "bench" and (e.get("after") or {}).get("bench_id") == rid)
         data = [r for r in _load() if r["id"] != rid]
-        with open(FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
+        _write(data)
 
 
 bench = Bench()

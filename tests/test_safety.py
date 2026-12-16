@@ -193,3 +193,88 @@ def test_cleanup_does_not_follow_a_folder_replaced_by_a_link(tree, monkeypatch):
     monkeypatch.setattr(cleanup, "is_admin", lambda: False)
     cleanup.cleaner._clean_one({"clean": "files", "paths": [str(victim / "link")]})
     assert (outside / "precious.txt").exists()
+
+
+def test_delete_does_not_follow_a_link_that_appears_midway(temp_dir, tree):
+    """Same situation as a folder replaced with a link after it was listed: the path of a child now leads elsewhere."""
+    victim, outside = tree
+    delete = "[SafeTree].GetMethod('Delete', [Reflection.BindingFlags]'NonPublic, Static').Invoke($null, @([string]$In.p))"
+    res = runner.run(cleanup.PS_REMOVE_TREE + f"\n$Results['v'] = {delete}", {"p": "\\\\?\\" + str(victim / "link" / "precious.txt")})
+    assert res["v"] is False and (outside / "precious.txt").exists()
+
+
+def test_remove_tree_handles_large_folders_long_paths_and_hard_links(temp_dir, tmp_path):
+    victim, kept = tmp_path / "big", tmp_path / "kept.txt"
+    victim.mkdir()
+    for i in range(1500):
+        (victim / f"file with a rather long name to fill more than one buffer {i}.txt").touch()
+    deep = "\\\\?\\" + os.path.join(str(victim), *["d" * 100] * 4)
+    os.makedirs(deep)
+    open(os.path.join(deep, "x"), "w").close()
+    kept.write_text("x")
+    os.link(kept, victim / "hard.txt")
+    os.chmod(kept, 0o400)
+    runner.run(cleanup.PS_REMOVE_TREE + "\nRemove-Tree $In.p", {"p": str(victim)})
+    assert not victim.exists() and kept.read_text() == "x" and not os.access(kept, os.W_OK)
+    os.chmod(kept, 0o600)
+
+
+def _has_thread_identity():
+    import ctypes
+    from ctypes import wintypes
+    advapi, kernel = ctypes.WinDLL("advapi32"), ctypes.WinDLL("kernel32")
+    kernel.GetCurrentThread.restype = wintypes.HANDLE
+    advapi.OpenThreadToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, ctypes.POINTER(wintypes.HANDLE)]
+    token = wintypes.HANDLE()
+    found = bool(advapi.OpenThreadToken(kernel.GetCurrentThread(), 8, True, ctypes.byref(token)))
+    if found:
+        kernel.CloseHandle(token)
+    return found
+
+
+@pytest.fixture
+def elevated(monkeypatch):
+    monkeypatch.setattr(winsafe, "is_admin", lambda: True)
+    try:
+        winsafe._kernel32.CloseHandle(winsafe._shell_token())
+    except PermissionError:
+        pytest.skip("File Explorer is not running")
+
+
+def test_as_user_changes_identity_only_inside_the_block(elevated):
+    with winsafe.as_user():
+        with winsafe.as_user():
+            pass
+        assert _has_thread_identity()
+    assert not _has_thread_identity()
+    with pytest.raises(ValueError):
+        with winsafe.as_user():
+            raise ValueError
+    assert not _has_thread_identity()
+
+
+def test_elevated_monitor_writes_user_files_with_the_user_identity(elevated, journal, game, monkeypatch):
+    import actions
+    import bench
+    monkeypatch.setattr(bench, "FILE", str(game / "bench.json"))
+    monkeypatch.setattr(os.path, "expanduser", lambda p: str(game))
+    real, seen = open, []
+
+    def spy(path, mode="r", *a, **k):
+        if "w" in mode:
+            seen.append((os.path.basename(str(path)), _has_thread_identity()))
+        return real(path, mode, *a, **k)
+    monkeypatch.setattr("builtins.open", spy)
+    journal.add("note", "x")
+    gamemode._write(gamemode.SETTINGS, {})
+    bench._write([])
+    actions.PY["wsl.config"]({})
+    assert len(seen) == 4 and all(identity for _, identity in seen)
+
+
+def test_without_explorer_an_elevated_monitor_writes_nothing(monkeypatch, journal):
+    monkeypatch.setattr(winsafe, "is_admin", lambda: True)
+    monkeypatch.setattr(winsafe._user32, "GetShellWindow", lambda: None)
+    with pytest.raises(journal.JournalError):
+        journal.check()
+    assert not os.path.exists(journal.FILE)

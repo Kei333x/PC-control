@@ -29,8 +29,6 @@ Planned ideas and improvements, in rough order of priority. No date is guarantee
 
 From the code review:
 
-- [ ] Crash Analyzer reports and Journal written with administrator rights in a folder protected from other programs.
-- [ ] Deletions with administrator rights that keep each folder open while emptying it, so that it cannot be replaced with a link in the meantime.
 - [ ] **Guaranteed reversibility**: undo available even when a change stops halfway, game mode that remembers the closed apps even after an interruption.
 - [ ] **More cautious deletions** in "Left unused": only real temporary folders, re-check of the file before deleting.
 - [ ] Crash Analyzer: PCIe, WHEA and WinDbg sections always visible in the dashboard even with a single graphics card.

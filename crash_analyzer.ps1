@@ -9,7 +9,7 @@
 #
 #  Usage:  powershell -ExecutionPolicy Bypass -File crash_analyzer.ps1
 #            [-Mode quick|full] [-Days 90] [-Lang it|en] [-OutDir folder]
-#            [-Json] [-StatusFile file] [-WinDbg ask|install|skip] [-NoOpen] [-NoZip]
+#            [-Json] [-StatusFile file] [-WorkDir folder] [-WinDbg ask|install|skip] [-NoOpen] [-NoZip]
 #  Without -Mode it shows an interactive menu (including the language choice).
 #  Requires administrator rights to read dumps and some logs.
 #  Compatible with Windows PowerShell 5.1 and PowerShell 7.
@@ -21,6 +21,7 @@ param(
   [string]$OutDir = '',
   [switch]$Json,
   [string]$StatusFile = '',
+  [string]$WorkDir = '',  # used by the dashboard: working folder, which also contains status.json
   [ValidateSet('', 'ask', 'install', 'skip')][string]$WinDbg = '',
   [switch]$NoOpen,
   [switch]$NoZip
@@ -99,6 +100,84 @@ if (-not $OutDir) {
   if (-not $desk -or -not (Test-Path $desk)) { $desk = $env:PUBLIC }
   $OutDir = Join-Path $desk "Crash-Report-$env:COMPUTERNAME-$stamp"
 }
+
+# With administrator rights the report is created in a folder that no other program can change, then copied to its
+# destination with the rights of the user: a link placed in a user folder cannot redirect what this script writes.
+$FinalDir = $OutDir
+$WorkBase = Join-Path $ProgDir 'PC-control-work'
+$AsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($WorkDir) { $StatusFile = Join-Path $WorkDir 'status.json' }
+elseif ($AsAdmin) { $WorkDir = Join-Path $WorkBase ([Guid]::NewGuid().ToString('N')) }
+if ($WorkDir) {
+  if ($AsAdmin) {
+    if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($WorkDir)) -ne $WorkBase) { Write-Host "WorkDir: $WorkBase"; exit 2 }
+    # leftovers of interrupted runs
+    Get-ChildItem -LiteralPath $WorkBase -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'symbols' -and $_.CreationTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)')
+    if ($PSVersionTable.PSVersion.Major -ge 6) { [void][IO.FileSystemAclExtensions]::CreateDirectory($acl, $WorkDir) } else { [void][IO.Directory]::CreateDirectory($WorkDir, $acl) }
+  }
+  $env:TEMP = Join-Path $WorkDir 'tmp'; $env:TMP = $env:TEMP; $env:LIB = $null
+  New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+  $OutDir = Join-Path $WorkDir (Split-Path $FinalDir -Leaf)
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+public static class DesktopUser {
+  [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool ImpersonateLoggedOnUser(IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool RevertToSelf();
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int cls, IntPtr buffer, int size, out int needed);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertSidToStringSidW(IntPtr sid, out string text);
+  static IntPtr Token() { // File Explorer runs as the user of the desktop, without administrator rights
+    uint pid; IntPtr token;
+    GetWindowThreadProcessId(GetShellWindow(), out pid);
+    IntPtr process = pid == 0 ? IntPtr.Zero : OpenProcess(0x1000, false, pid);
+    if (process == IntPtr.Zero) throw new InvalidOperationException("File Explorer is not running");
+    try { if (!OpenProcessToken(process, 0xA, out token)) throw new Win32Exception(); } finally { CloseHandle(process); }
+    return token;
+  }
+  public static string Sid() {
+    IntPtr token = Token(), buffer = Marshal.AllocHGlobal(256);
+    try {
+      int n; string sid;
+      if (!GetTokenInformation(token, 1, buffer, 256, out n) || !ConvertSidToStringSidW(Marshal.ReadIntPtr(buffer), out sid)) throw new Win32Exception();
+      return sid;
+    } finally { Marshal.FreeHGlobal(buffer); CloseHandle(token); }
+  }
+  public static void Copy(string folder, string target, string zip, string targetZip, string last) {
+    IntPtr token = Token();
+    try {
+      if (!ImpersonateLoggedOnUser(token)) throw new Win32Exception();
+      try {
+        Tree(folder, target, last);
+        if (!string.IsNullOrEmpty(zip)) File.Copy(zip, targetZip, true);
+        string end = Path.Combine(folder, last);
+        if (File.Exists(end)) File.Copy(end, Path.Combine(target, last), true);
+      } finally { if (!RevertToSelf()) Environment.FailFast("RevertToSelf"); }
+    } finally { CloseHandle(token); }
+  }
+  static void Tree(string from, string to, string except) {
+    Directory.CreateDirectory(to);
+    foreach (string f in Directory.GetFiles(from)) if (except == null || Path.GetFileName(f) != except) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
+    foreach (string d in Directory.GetDirectories(from)) Tree(d, Path.Combine(to, Path.GetFileName(d)), null);
+  }
+}
+'@
+  if ($AsAdmin) {
+    try {
+      $acl = Get-Acl -LiteralPath $WorkDir
+      $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier ([DesktopUser]::Sid())), 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+      Set-Acl -LiteralPath $WorkDir -AclObject $acl
+    } catch { Write-Host "  $_" -ForegroundColor Yellow }
+  }
+}
 $RawDir = Join-Path $OutDir 'data'
 New-Item -ItemType Directory -Force -Path $RawDir | Out-Null
 
@@ -122,7 +201,7 @@ $SevLabel = @{ HIGH = (L 'HIGH' 'ALTA'); MEDIUM = (L 'MEDIUM' 'MEDIA'); INFO = '
 
 Set-Status 'running' (L 'Starting' 'Avvio')
 Write-Host ''
-Write-Host ((L '  Mode: {0} - last {1} days - report folder: {2}' '  Modalità: {0} - ultimi {1} giorni - cartella del report: {2}') -f $(if ($Full) { L 'full' 'completa' } else { L 'quick' 'rapida' }), $Days, $OutDir)
+Write-Host ((L '  Mode: {0} - last {1} days - report folder: {2}' '  Modalità: {0} - ultimi {1} giorni - cartella del report: {2}') -f $(if ($Full) { L 'full' 'completa' } else { L 'quick' 'rapida' }), $Days, $FinalDir)
 
 try {
 # ---------------------------------------------------------------- helpers
@@ -827,7 +906,7 @@ if ($Full) {
     if (-not $cdb) { Warn (L 'WinDbg not available: detailed dump analysis skipped (the dumps are still included in the report).' "WinDbg non disponibile: analisi dettagliata dei dump saltata (i dump sono comunque inclusi nel report).") }
     else {
       Info "Debugger: $cdb"
-      $symDir = Join-Path $env:SystemDrive 'symbols'
+      $symDir = if ($AsAdmin) { Join-Path $WorkBase 'symbols' } else { Join-Path $env:SystemDrive 'symbols' }
       $symPath = "srv*$symDir*https://msdl.microsoft.com/download/symbols"
       foreach ($f in $toAnalyze) {
         $log = Join-Path $OutDir ("windbg-analysis-{0}.txt" -f [IO.Path]::GetFileNameWithoutExtension($f.Name))
@@ -949,7 +1028,7 @@ public static class CrashTests {
   } catch { $Tests[(L 'RAM test' 'Test della RAM')] = "$(L 'not run' 'non eseguito'): $_" }
 
   Step ((L 'Disk write/read-back test on {0}' 'Test di scrittura e rilettura del disco {0}') -f $env:SystemDrive)
-  $tf = Join-Path $env:SystemDrive 'crashtest-tmp.bin'
+  $tf = Join-Path $(if ($WorkDir) { $WorkDir } else { $env:SystemDrive }) 'crashtest-tmp.bin'
   $freeGB = (Get-Volume -DriveLetter $env:SystemDrive[0] -ErrorAction SilentlyContinue).SizeRemaining / 1GB
   if ($freeGB -gt 20) {
     try {
@@ -1190,7 +1269,7 @@ if ($Json) {
     kpis = @($kpis | ForEach-Object { [ordered]@{ cat = $_[0]; count = [int]$_[1]; label = $_[2]; color = $Cats[$_[0]][1] } })
     gpuLinks = (RowsOut $GpuLinks); whea = (RowsOut $WheaRows); system = $SysInfo; config = $ConfRows; tests = $Tests
     disks = (RowsOut $DiskRows); dumpFiles = (RowsOut $DumpRows); windbg = (RowsOut $Analyses)
-    paths = [ordered]@{ dir = $OutDir; html = $htmlPath; txt = $txtPath; zip = $zip }
+    paths = [ordered]@{ dir = $FinalDir; html = (Join-Path $FinalDir 'REPORT.html'); txt = (Join-Path $FinalDir 'REPORT.txt'); zip = $(if ($zip) { "$FinalDir.zip" }) }
   }
   foreach ($k in $Cats.Keys) { $out.cats[$k] = [ordered]@{ label = $Cats[$k][0]; color = $Cats[$k][1]; count = $CatCount[$k] } }
   $out.findings = @($Findings | ForEach-Object { [ordered]@{ sev = $_.Sev; title = $_.Title; detail = $_.Detail; action = $_.Action; link = $_.Link; query = $_.Query; url = $(if ($_.Query) { GUrl $_.Query } else { '' }) } })
@@ -1200,6 +1279,14 @@ if ($Json) {
 
 # ZIP
 if ($zip) { try { Compress-Archive -Path (Join-Path $OutDir '*') -DestinationPath $zip -Force -ErrorAction Stop } catch { Warn "$(L 'ZIP not created' 'ZIP non creato'): $_"; $zip = $null } }
+
+if ($WorkDir) {
+  Set-Status 'running' (L 'Copying the report' 'Copia del report')
+  try { [DesktopUser]::Copy($OutDir, $FinalDir, $zip, "$FinalDir.zip", 'report.json') }
+  catch { throw ((L 'The report could not be copied: an administrator finds it in {0} for one day. {1}' 'Impossibile copiare il report: un amministratore lo trova in {0} per un giorno. {1}') -f $OutDir, $_.Exception.GetBaseException().Message) }
+  $OutDir = $FinalDir; $htmlPath = Join-Path $FinalDir 'REPORT.html'; $jsonPath = Join-Path $FinalDir 'report.json'
+  if ($zip) { $zip = "$FinalDir.zip" }
+}
 
 # ---------------------------------------------------------------- on-screen summary
 Write-Host ''
@@ -1217,9 +1304,11 @@ Write-Host ((L '  Duration: {0:N0} seconds' '  Durata: {0:N0} secondi') -f ((Get
 Write-Host "  Report:  $htmlPath"
 if ($zip) { Write-Host "  $(L 'Send this file' 'File da inviare'): $zip" -ForegroundColor Green }
 Set-Status 'done' (L 'Completed' 'Completato') @{ html = $htmlPath; json = $(if ($Json) { $jsonPath } else { '' }); zip = $zip; dir = $OutDir; findings = $Findings.Count }
+if ($WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue }
 if ($Interactive -and -not $NoOpen) {
-  Start-Process $htmlPath
-  if ($zip) { Start-Process explorer.exe "/select,`"$zip`"" }
+  # through File Explorer: the browser must not start with administrator rights
+  Start-Process "$WinRoot\explorer.exe" "`"$htmlPath`""
+  if ($zip) { Start-Process "$WinRoot\explorer.exe" "/select,`"$zip`"" }
 }
 }
 catch {
